@@ -40,6 +40,8 @@ the epipolar constraint evaluated on bearing rays (ray-based), when the naive al
 **Round 2 (stress tests and a harder dataset, Harmony4D): see [STRESS_TESTS.md](STRESS_TESTS.md).**
 
 **Round 3 (CoTracker3 tracks on the Harmony4D rig): see [TRACKS_H4D.md](TRACKS_H4D.md).**
+
+**Round 4 (per-frame keypoint detections instead of tracks, Harmony4D + UnrealEgo-RW video): see [DETECTIONS.md](DETECTIONS.md).**
 The naive objective fails for observations more than about 45° off-axis, for short snippets,
 and for wide-baseline facing GoPro pairs. Rectification fails beyond about 60–70° off-axis.
 The ray objective holds up in all of these.

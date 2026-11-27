@@ -124,3 +124,5 @@ regime does not separate the methods.
 | wide-baseline facing cameras | **fails** (83 % on full clips) | works | works |
 | real CoTracker3 tracks (round 1 stretch, UnrealEgo-RW) | fails | fails | fails |
 | CoTracker3 tracks, Harmony4D ([round 3](TRACKS_H4D.md)) | 40 % exact, mean error 2.4 frames | 48 %, 1.0 frames | 50 %, 1.0 frames |
+| RTMW detections, Harmony4D ([round 4](DETECTIONS.md)) | 71 % full / 21 % 10-frame | 74 % / 34 % | 77 % / 34 % |
+| RTMW detections, head-mounted RW (round 4) | 67 % full | 100 % | 100 % (few joints survive; snippets fail for all) |
