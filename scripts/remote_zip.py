@@ -8,6 +8,7 @@ Members keep their relative path under out_dir.
 """
 import io
 import os
+import time
 import re
 import sys
 import urllib.request
@@ -38,13 +39,18 @@ class RangeFile(io.RawIOBase):
             return 0
         end = min(self.pos + len(b), self.size) - 1
         req = urllib.request.Request(self.url, headers={"Range": f"bytes={self.pos}-{end}"})
-        for attempt in range(5):
+        for attempt in range(12):
             try:
                 d = urllib.request.urlopen(req, timeout=120).read()
                 break
-            except Exception:
-                if attempt == 4:
+            except Exception as e:  # back off on rate limits / transient errors
+                if attempt == 11:
                     raise
+                wait = min(300, 5 * 2 ** attempt)
+                ra = getattr(e, "headers", None) and e.headers.get("Retry-After")
+                if ra and str(ra).isdigit():
+                    wait = max(wait, int(ra))
+                time.sleep(wait)
         b[:len(d)] = d
         self.pos += len(d)
         return len(d)

@@ -1,0 +1,13 @@
+sub,cam_a,cam_b,axis_angle,bin
+01_hugging/002_hugging,cam03,cam05,12.1,0-45
+01_hugging/002_hugging,cam01,cam08,84.5,45-90
+01_hugging/002_hugging,cam03,cam20,110.7,90-135
+01_hugging/002_hugging,cam07,cam17,148.1,135-180
+06_sword3/001_sword3,cam15,cam18,41.4,0-45
+06_sword3/001_sword3,cam14,cam18,74.2,45-90
+06_sword3/001_sword3,cam14,cam19,104.3,90-135
+06_sword3/001_sword3,cam02,cam12,165.0,135-180
+08_ballroom2/007_ballroom2,cam10,cam19,41.3,0-45
+08_ballroom2/007_ballroom2,cam13,cam17,51.2,45-90
+08_ballroom2/007_ballroom2,cam02,cam16,111.0,90-135
+08_ballroom2/007_ballroom2,cam07,cam17,166.9,135-180

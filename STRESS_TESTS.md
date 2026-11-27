@@ -122,4 +122,5 @@ regime does not separate the methods.
 | observations 60–80° off-axis | **fails** | **fails** (0 % beyond 70°) | mostly works (50–100 %) |
 | 3–10 frame snippets | **fails** (65–90 %) | works | works |
 | wide-baseline facing cameras | **fails** (83 % on full clips) | works | works |
-| real CoTracker3 tracks (round 1 stretch) | fails | fails | fails |
+| real CoTracker3 tracks (round 1 stretch, UnrealEgo-RW) | fails | fails | fails |
+| CoTracker3 tracks, Harmony4D ([round 3](TRACKS_H4D.md)) | 40 % exact, mean error 2.4 frames | 48 %, 1.0 frames | 50 %, 1.0 frames |
