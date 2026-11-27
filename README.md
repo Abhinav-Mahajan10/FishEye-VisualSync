@@ -31,8 +31,11 @@ the epipolar constraint evaluated on bearing rays (ray-based), when the naive al
 5. Caveat about the "real" data: **UnrealEgo-RW's 2D joints are not image measurements.**
    They are exact Scaramuzza projections of the motion-capture 3D joints (reprojection error
    2e-5 px). RW therefore tests real human motion and a real rig calibration, not real
-   tracking noise. Only the CoTracker3 stretch goal tests real image measurements (see the
-   bottom of this file).
+   tracking noise.
+6. **Stretch goal (CoTracker3 on real RW video, 3 sequences).** Here every method breaks:
+   21–41 % exact recovery, with no method ahead of another. The tracks are the bottleneck.
+   The hand and forearm tracks, which carry the timing signal, drift by 50–75 px median and
+   slide onto other surfaces. With real tracks the choice of objective does not matter yet.
 
 Why the pinhole baseline holds up here: this is a head-mounted rig. The baseline is 12 cm,
 the two cameras are almost parallel (0–2.2° apart) and have almost identical intrinsics.
@@ -255,13 +258,66 @@ The full table also covers 90° and 150° views and the all-87-joints set. A 90�
   are **few observations** (short snippets) and **peripheral observations**. That is where
   the proposal's claim (ray geometry "retains useful observations that rectification
   discards") shows up clearly. Option: make those the main experiments.
-- **Predicted tracks** (CoTracker3 on RW video; the stretch goal, in progress) add real image
-  noise and drift.
+- **Predicted tracks** (the stretch goal) currently fail for every objective, because the
+  hand and forearm tracks are lost. Before predicted tracks can test the geometry, the tracks
+  need to be better. Options: seed on the visible limb surface rather than at the mocap joint
+  centre; use many dense tracks per limb with a matcher (as VisualSync does); or re-seed
+  periodically.
 - **A rig where the pinhole constraint is badly wrong**: wide baseline and rotated cameras.
   The proposal lists KITTI-360 (fisheye + perspective). Its two fisheyes face sideways and
   barely overlap, but a perspective/fisheye pair with moving traffic would be a harder test.
 - **Sub-frame offsets**: real offsets are not integers, and the pinhole's 1–4 px bias would
   shift a continuous argmin.
+
+## Stretch goal: CoTracker3 tracks on real UnrealEgo-RW video
+
+**Setup.**
+- **Sequences:** S1 `seq_3-0-9` (114 frames), S9 `seq_1-0-0` (258 frames) and S11
+  `seq_1-1-13` (117 frames), one per test subject, all among the 8 sequences evaluated above.
+- **Video:** the RGB was streamed from the 40 GB test archive and only these 3 sequences
+  were kept (0.6 GB, `scripts/dl_rw_rgb.sh`). Images are 872 × 872 and named by the same
+  frame index as the annotations, so the provided calibration applies to them directly.
+- **Tracker:** CoTracker3 offline (`scaled_offline.pth`), on one GPU, using 10–18 GB and
+  about 2–6 s per view (`scripts/08_cotracker.py`).
+- **Seeding:** each view is seeded at the ground-truth joint pixels of the first frame of
+  *its own* clip. The left view is seeded at frame 12; the right view at frame 12 + d for
+  each injected offset d. This way the seeds do not leak the synchronisation. Joint
+  identity gives the cross-view match.
+- **Masking:** an observation is used only if CoTracker marks it visible and it lies inside
+  the fisheye image.
+- **Evaluation:** the same clips, offsets, candidates and costs as the main experiment
+  (`scripts/09_stretch_eval.py`).
+
+| robust cost | method | trials | exact | within ±1 | mean err (frames) |
+|---|---|---|---|---|---|
+| median | ray + tangent Sampson | 39 | 20.5 % | 28.2 % | 4.23 |
+| median | pinhole on distorted pixels | 39 | 25.6 % | 35.9 % | 5.92 |
+| median | rectify 120° | 39 | 20.5 % | 33.3 % | 5.95 |
+| Huber (δ = 2 px) | ray + tangent Sampson | 39 | 38.5 % | 69.2 % | 1.92 |
+| Huber (δ = 2 px) | pinhole on distorted pixels | 39 | 41.0 % | 71.8 % | 1.77 |
+| Huber (δ = 2 px) | rectify 120° | 39 | 41.0 % | 69.2 % | 2.28 |
+
+Per sequence with Huber: S9 92 % exact for all three methods, S1 15 %, S11 8–15 %. On
+10-frame snippets every method is at chance (2–8 %).
+
+**Why it fails.**
+- **Zero-offset residual.** With predicted tracks it is 3.8 px median and 28 px p90 for the
+  ray method, compared with about 0 px for the ground-truth tracks.
+- **Hands and forearms drift most:** 57 px median from the annotated joints (p90 259 px);
+  elbows 48 px. Torso tracks are within about 20 px.
+  `results/stretch/tracks_vs_gt_S9.jpg` shows the hand and forearm tracks sliding onto the
+  face and glasses as the arms move.
+- **Why the hands go first.** Hands move fastest, sit in the periphery, and are thin, so the
+  seed often lands on the edge of the limb or on the background. Part of the distance above
+  is by construction: the ground-truth 2D joint is the projected mocap joint centre, and it
+  sits tens of pixels off the visible hand
+  (`results/stretch/overlay_skel_left_f0.jpg`).
+- **Consequence for the costs.** The torso joints are tracked well but barely move relative
+  to the head-mounted cameras, so the median cost is dominated by torso tracking noise. The
+  Huber cost uses more of the limb signal, which is why it is better here.
+
+The full summary is in `results/stretch/summary.md`, and the per-trial data in
+`results/stretch/*.csv`.
 
 ## Reproduce
 
@@ -277,9 +333,16 @@ python 03_drops.py      # rectification drops -> results/rectification_drops.md
 python 04_noise.py      # extra: pixel noise
 python 05_hard.py       # extra: short snippets / peripheral only
 python 06_figures.py && python 07_tables.py
+# stretch (needs RGB + CoTracker3; repo/ckpt paths at the top of 08_cotracker.py)
+bash dl_rw_rgb.sh
+CUDA_VISIBLE_DEVICES=<gpu> python 08_cotracker.py studio/2023_01_17/S1/seq_3-0-9 \
+    studio/2023_08_23/S9/seq_1-0-0 studio/2023_08_25/S11/seq_1-1-13
+python 09_stretch_eval.py
 ```
 
-Runtime: all of the above takes a few minutes on CPU, with no GPU.
+Runtime: everything except the stretch goal takes a few minutes on CPU, with no GPU. The
+stretch goal needs one GPU for under a minute, plus the ~40 GB streamed download (about
+40 minutes at 17 MB/s).
 
 Layout: `fisheye_sync/` holds the library (camera models, residuals, methods, search).
 `scripts/` holds the experiments. `results/` holds the tables, figures and CSVs. `data/`
