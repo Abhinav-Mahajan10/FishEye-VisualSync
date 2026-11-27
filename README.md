@@ -37,6 +37,11 @@ the epipolar constraint evaluated on bearing rays (ray-based), when the naive al
    The hand and forearm tracks, which carry the timing signal, drift by 50–75 px median and
    slide onto other surfaces. With real tracks the choice of objective does not matter yet.
 
+**Round 2 (stress tests and a harder dataset, Harmony4D): see [STRESS_TESTS.md](STRESS_TESTS.md).**
+The naive objective fails for observations more than about 45° off-axis, for short snippets,
+and for wide-baseline facing GoPro pairs. Rectification fails beyond about 60–70° off-axis.
+The ray objective holds up in all of these.
+
 Why the pinhole baseline holds up here: this is a head-mounted rig. The baseline is 12 cm,
 the two cameras are almost parallel (0–2.2° apart) and have almost identical intrinsics.
 Corresponding points therefore land on nearly the same image row in both fisheye images, so

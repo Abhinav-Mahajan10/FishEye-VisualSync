@@ -162,3 +162,79 @@ def perspective_for_fov(fov_deg, size):
     f = (size / 2.0) / np.tan(np.deg2rad(fov_deg) / 2.0)
     K = np.array([[f, 0, size / 2.0], [0, f, size / 2.0], [0, 0, 1.0]])
     return PinholeCamera(K, size, size)
+
+
+class OpenCVFisheyeCamera:
+    """OpenCV fisheye / Kannala-Brandt (k1..k4) with an exact Newton inverse.
+
+    project:  theta = atan2(r, Z),  theta_d = theta (1 + k1 t^2 + k2 t^4 + k3 t^6 + k4 t^8),
+              (u, v) = (fx theta_d X / r + cx, fy theta_d Y / r + cy).
+    Validity: theta below the first turning point of theta_d(theta) (and below theta_max,
+    default 90 deg, i.e. in front of the camera), inside the image.
+    """
+
+    def __init__(self, fx, fy, cx, cy, k, width, height, theta_max_deg=90.0):
+        self.fx, self.fy, self.cx, self.cy = float(fx), float(fy), float(cx), float(cy)
+        self.k = np.asarray(k, float)
+        self.width, self.height = int(width), int(height)
+        th = np.linspace(0, np.deg2rad(theta_max_deg), 20001)
+        d = self._dtheta_d(th)
+        bad = np.nonzero(d <= 0)[0]
+        self.theta_max = th[bad[0] - 1] if len(bad) else th[-1]
+        self.theta_d_max = self._theta_d(self.theta_max)
+
+    def _theta_d(self, th):
+        t2 = th * th
+        k1, k2, k3, k4 = self.k
+        return th * (1 + k1 * t2 + k2 * t2 ** 2 + k3 * t2 ** 3 + k4 * t2 ** 4)
+
+    def _dtheta_d(self, th):
+        t2 = th * th
+        k1, k2, k3, k4 = self.k
+        return 1 + 3 * k1 * t2 + 5 * k2 * t2 ** 2 + 7 * k3 * t2 ** 3 + 9 * k4 * t2 ** 4
+
+    def project(self, P):
+        P = np.asarray(P, float)
+        X, Y, Z = P[..., 0], P[..., 1], P[..., 2]
+        r = np.hypot(X, Y)
+        th = np.arctan2(r, Z)
+        td = self._theta_d(th)
+        s = np.where(r > 0, td / np.where(r > 0, r, 1.0), 0.0)
+        uv = np.stack([self.fx * X * s + self.cx, self.fy * Y * s + self.cy], -1)
+        return np.where((th <= self.theta_max)[..., None], uv, np.nan)
+
+    def unproject(self, uv):
+        uv = np.asarray(uv, float)
+        xd = (uv[..., 0] - self.cx) / self.fx
+        yd = (uv[..., 1] - self.cy) / self.fy
+        td = np.hypot(xd, yd)
+        th = np.clip(td, 0, self.theta_max)
+        for _ in range(30):
+            step = (self._theta_d(th) - td) / self._dtheta_d(th)
+            th = np.clip(th - step, 0, self.theta_max)
+            if np.nanmax(np.abs(step)) < 1e-14:
+                break
+        s = np.where(td > 0, np.sin(th) / np.where(td > 0, td, 1.0), 0.0)
+        b = np.stack([xd * s, yd * s, np.cos(th)], -1)
+        return b
+
+    def unproject_jacobian(self, uv, h=1e-3):
+        uv = np.asarray(uv, float)
+        du = np.zeros_like(uv); du[..., 0] = h
+        dv = np.zeros_like(uv); dv[..., 1] = h
+        Ju = (self.unproject(uv + du) - self.unproject(uv - du)) / (2 * h)
+        Jv = (self.unproject(uv + dv) - self.unproject(uv - dv)) / (2 * h)
+        return np.stack([Ju, Jv], -1)
+
+    def in_image(self, uv):
+        uv = np.asarray(uv, float)
+        xd = (uv[..., 0] - self.cx) / self.fx
+        yd = (uv[..., 1] - self.cy) / self.fy
+        ok = np.isfinite(uv).all(-1)
+        uvs = np.where(ok[..., None], uv, -1.0)
+        return ok & (uvs[..., 0] >= 0) & (uvs[..., 0] < self.width) & (uvs[..., 1] >= 0) & \
+            (uvs[..., 1] < self.height) & (np.hypot(xd, yd) < self.theta_d_max)
+
+    def pinhole_K(self):
+        """The pinhole a naive user takes from this calibration: the K of the fisheye model."""
+        return np.array([[self.fx, 0, self.cx], [0, self.fy, self.cy], [0, 0, 1.0]])
