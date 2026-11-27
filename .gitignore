@@ -4,3 +4,4 @@ _probe_dl/
 logs/
 __pycache__/
 *.pyc
+data/models/
