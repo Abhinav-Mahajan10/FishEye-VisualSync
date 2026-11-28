@@ -26,7 +26,10 @@ from fisheye_sync.methods import make_methods  # noqa: E402
 from fisheye_sync.search import cost_curve, estimate_offset, make_clips, robust_cost  # noqa: E402
 
 EGO_THR = float(os.environ.get("EGO_THR", 0.4))
-SUF = "" if EGO_THR == 0.4 else f"_thr{EGO_THR:g}"
+RTMW_THR = float(os.environ.get("RTMW_THR", 3))
+ONLY = os.environ.get("SOURCES")            # optional comma list, e.g. "rtmw" for a quick rerun
+SUF = ("" if EGO_THR == 0.4 else f"_thr{EGO_THR:g}") + ("" if RTMW_THR == 3 else f"_rtmw{RTMW_THR:g}") + \
+      ("" if not ONLY else "_" + ONLY.replace(",", "-"))
 CAND = np.arange(-15, 16)
 OFFSETS = [0, 1, -1, 2, -2, 3, -3, 5, -5, 8, -8, 12, -12]
 M = 12
@@ -64,7 +67,9 @@ for key in keys:
         src[tag] = (kp[0], kp[1], cf[0] >= EGO_THR, cf[1] >= EGO_THR)
     if all(os.path.exists(f"{DD}/det_{key}__{s}.npz") for s in ("left", "right")):
         dl, dr = (np.load(f"{DD}/det_{key}__{s}.npz") for s in ("left", "right"))
-        src["rtmw"] = (dl["kp"], dr["kp"], dl["score"] >= 3, dr["score"] >= 3)
+        src["rtmw"] = (dl["kp"], dr["kp"], dl["score"] >= RTMW_THR, dr["score"] >= RTMW_THR)
+    if ONLY:
+        src = {k: v for k, v in src.items() if k in ONLY.split(",")}
     for source, (UL, UR, VL, VR) in src.items():
         for (side, U, G) in (("left", UL, gl), ("right", UR, gr)):
             e = np.linalg.norm(U - G, axis=-1)
@@ -114,7 +119,7 @@ import pandas as pd  # noqa: E402
 d = pd.DataFrame(rows); d["exact"] = d.error == 0; d["w1"] = d.error <= 1   # no estimate counts as failure
 n_seq = d.seq.nunique()
 out = [f"# Head-mounted fisheye (UnrealEgo-RW, {n_seq} sequences): egocentric heatmap joints\n",
-       f"Exact / within ±1 frame (mean |error| in frames). Ego confidence >= {EGO_THR:g}; rtmw score >= 3. "
+       f"Exact / within ±1 frame (mean |error| in frames). Ego confidence >= {EGO_THR:g}; rtmw score >= {RTMW_THR:g}. "
        "`sync` pairing leaks the true synchronisation into the joints and is a reference only.\n",
        "| source | regime | off-axis band | ray | pinhole | rectify | trials per method |", "|---|---|---|---|---|---|---|"]
 order = ["gt"] + sorted(s for s in d.source.unique() if s.startswith("ego") and "sync" not in s) + \

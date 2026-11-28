@@ -117,6 +117,18 @@ sequences, with a 95 % sequence bootstrap and per-sequence wins / losses):
 | GT, 10 frames, ≥ 60° | +77.9 [+67.0, +87.5], 12 / 0 | +10.9 [+5.6, +19.3], 11 / 0 |
 | GT, full, ≥ 60° | +43.6 [+17.9, +68.6], 7 / 0 | 0 |
 
+**Detector threshold check** (RTMW score cut; 10 frames, ≥ 60°, exact ray / pinhole / rectify,
+then ray's per-sequence wins / losses against each; `results/stretch/ego_summary_rtmw{2,5}_rtmw-gt.md`):
+
+| score ≥ | ray / pinhole / rectify | vs pinhole | vs rectify |
+|---|---|---|---|
+| 2 | 20 / 12 / 7 % | 10 / 1 | 11 / 0 |
+| 3 (default) | 23 / 13 / 9 % | 11 / 0 | 11 / 0 |
+| 5 | 13 / 7 / 6 % | 8 / 3 | 10 / 1 |
+
+The ordering ray > pinhole > rectify on off-axis snippets holds at every threshold. At 5, fewer
+joints survive and all numbers drop.
+
 ## Why the stereo network defeats the geometry (`results/stretch/ego_hyp_summary.md`)
 
 Below is the median ray residual of the hypothesis-conditioned joints, the same quantity for
