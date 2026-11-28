@@ -1,5 +1,8 @@
 # FishEye-VisualSync: ray-based epipolar time-offset search for fisheye stereo
 
+**New here? Start with the plain-words [OVERVIEW.md](OVERVIEW.md).**
+
+
 Course project for 16-822 (Geometry-Based Methods in Vision): an extension of VisualSync
 (Liu et al., NeurIPS 2025) to fisheye cameras. Proposal: `16_822_project_proposal.pdf`.
 
@@ -42,6 +45,8 @@ the epipolar constraint evaluated on bearing rays (ray-based), when the naive al
 **Round 3 (CoTracker3 tracks on the Harmony4D rig): see [TRACKS_H4D.md](TRACKS_H4D.md).**
 
 **Round 4 (per-frame keypoint detections instead of tracks, Harmony4D + UnrealEgo-RW video): see [DETECTIONS.md](DETECTIONS.md).**
+
+**Round 5 (12 real head-mounted sequences, off-axis breakdown, the dataset authors' egocentric network): see [EGO_RW.md](EGO_RW.md).**
 The naive objective fails for observations more than about 45° off-axis, for short snippets,
 and for wide-baseline facing GoPro pairs. Rectification fails beyond about 60–70° off-axis.
 The ray objective holds up in all of these.

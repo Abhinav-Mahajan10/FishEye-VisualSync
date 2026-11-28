@@ -5,3 +5,4 @@ logs/
 __pycache__/
 *.pyc
 data/models/
+third_party/

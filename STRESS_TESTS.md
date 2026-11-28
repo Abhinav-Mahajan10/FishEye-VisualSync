@@ -125,4 +125,5 @@ regime does not separate the methods.
 | real CoTracker3 tracks (round 1 stretch, UnrealEgo-RW) | fails | fails | fails |
 | CoTracker3 tracks, Harmony4D ([round 3](TRACKS_H4D.md)) | 40 % exact, mean error 2.4 frames | 48 %, 1.0 frames | 50 %, 1.0 frames |
 | RTMW detections, Harmony4D ([round 4](DETECTIONS.md)) | 71 % full / 21 % 10-frame | 74 % / 34 % | 77 % / 34 % |
-| RTMW detections, head-mounted RW (round 4) | 67 % full | 100 % | 100 % (few joints survive; snippets fail for all) |
+| RTMW detections, head-mounted RW, 12 sequences ([round 5](EGO_RW.md)) | 77 % full / **13 %** 10-frame ≥ 60° | 83 % / **9 %** | 89 % / **23 %** (wins 11 of 12 sequences vs both) |
+| egocentric stereo network joints, head-mounted RW (round 5) | fails off-axis | fails off-axis | fails off-axis (the network couples the two views) |

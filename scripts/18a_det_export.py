@@ -14,6 +14,7 @@ from fisheye_sync import harmony4d as H  # noqa: E402
 
 OUT = os.path.join(os.path.dirname(__file__), "..", "data", "cache", "det")
 T = 300
+RGB = os.path.join(data.ROOT, "raw", "rw_test_rgb")
 rows = list(csv.DictReader(open(f"{RESULTS}/h4d_track_pairs.csv")))
 for sub, cam in sorted({(r["sub"], c) for r in rows for c in (r["cam_a"], r["cam_b"])}):
     rig = H.load_rig(sub)
@@ -22,11 +23,15 @@ for sub, cam in sorted({(r["sub"], c) for r in rows for c in (r["cam_a"], r["cam
     paths = [os.path.join(H.ROOT, sub, "exo", cam, "images", f"{f:05d}.jpg") for f in frames[:T]]
     np.savez(f"{OUT}/gt_h4d__{sub.replace('/', '__')}__{cam}.npz", uv=uv, paths=np.array(paths))
 RGB = os.path.join(data.ROOT, "raw", "rw_test_rgb")
-for seq in ["studio/2023_01_17/S1/seq_3-0-9", "studio/2023_08_23/S9/seq_1-0-0", "studio/2023_08_25/S11/seq_1-1-13"]:
+import glob  # noqa: E402
+RW_SEQS = sorted(os.path.relpath(d, RGB) for d in glob.glob(os.path.join(RGB, "studio", "*", "*", "seq_*"))
+                 if len(glob.glob(os.path.join(d, "fisheye_final_image", "camera_right", "final_*.png"))) > 0)
+for seq in RW_SEQS:
     name, path = [x for x in data.seq_dirs("rw") if x[0] == seq][0]
     s = data.load_sequence("rw", name, path); idx, _ = data.select_joints(s, "rw", "16")
     for side in ["left", "right"]:
         n = len(s["frame_ids"])
+        assert len(glob.glob(os.path.join(RGB, seq, "fisheye_final_image", f"camera_{side}", "final_*.png"))) == n, seq
         paths = [os.path.join(RGB, seq, "fisheye_final_image", f"camera_{side}", f"final_{i}.png") for i in range(n)]
         np.savez(f"{OUT}/gt_rw__{seq.replace('/', '__')}__{side}.npz", uv=s[f"uv_{side[0]}"][:, idx], paths=np.array(paths))
 print(len(os.listdir(OUT)), "files")
