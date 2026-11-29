@@ -39,6 +39,11 @@ the epipolar constraint evaluated on bearing rays (ray-based), when the naive al
    21–41 % exact recovery, with no method ahead of another. The tracks are the bottleneck.
    The hand and forearm tracks, which carry the timing signal, drift by 50–75 px median and
    slide onto other surfaces. With real tracks the choice of objective does not matter yet.
+7. **Round 6: RTMW whole-body keypoints (body + hands) on real RW video.** On the stretch goal's
+   39 trials, replacing the tracks with per-frame detections gives 95–100 % exact for every method
+   (ray with Huber: 100 %). Over 12 sequences on 10-frame snippets, ray goes from 31 % (round 5,
+   body joints only) to 65 %; on joints ≥ 60° off-axis ray gets 34 %, pinhole 19 %, rectify 18 %.
+   See [ROUND6.md](ROUND6.md).
 
 **Round 2 (stress tests and a harder dataset, Harmony4D): see [STRESS_TESTS.md](STRESS_TESTS.md).**
 
@@ -49,6 +54,7 @@ the epipolar constraint evaluated on bearing rays (ray-based), when the naive al
 **Round 5 (12 real head-mounted sequences, off-axis breakdown, the dataset authors' egocentric network): see [EGO_RW.md](EGO_RW.md).**
 
 **Round 6 (round 5's detector with its hand keypoints kept, and detector-uncertainty weighting): see [ROUND6.md](ROUND6.md).**
+
 The naive objective fails for observations more than about 45° off-axis, for short snippets,
 and for wide-baseline facing GoPro pairs. Rectification fails beyond about 60–70° off-axis.
 The ray objective holds up in all of these.
@@ -312,9 +318,21 @@ The full table also covers 90° and 150° views and the all-87-joints set. A 90�
 | Huber (δ = 2 px) | ray + tangent Sampson | 39 | 38.5 % | 69.2 % | 1.92 |
 | Huber (δ = 2 px) | pinhole on distorted pixels | 39 | 41.0 % | 71.8 % | 1.77 |
 | Huber (δ = 2 px) | rectify 120° | 39 | 41.0 % | 69.2 % | 2.28 |
+| median | ray + tangent Sampson, **RTMW whole-body (round 6)** | 39 | 94.9 % | 100 % | 0.05 |
+| median | pinhole on distorted pixels, **RTMW whole-body (round 6)** | 39 | 94.9 % | 100 % | 0.05 |
+| median | rectify 120°, **RTMW whole-body (round 6)** | 39 | 94.9 % | 100 % | 0.05 |
+| Huber (δ = 2 px) | ray + tangent Sampson, **RTMW whole-body (round 6)** | 39 | **100 %** | 100 % | 0.00 |
+| Huber (δ = 2 px) | pinhole on distorted pixels, **RTMW whole-body (round 6)** | 39 | 97.4 % | 100 % | 0.03 |
+| Huber (δ = 2 px) | rectify 120°, **RTMW whole-body (round 6)** | 39 | 97.4 % | 100 % | 0.03 |
 
-Per sequence with Huber: S9 92 % exact for all three methods, S1 15 %, S11 8–15 %. On
+Per sequence with Huber (CoTracker3 rows): S9 92 % exact for all three methods, S1 15 %, S11 8–15 %. On
 10-frame snippets every method is at chance (2–8 %).
+
+*RTMW whole-body (round 6):* the same 39 trials with the RTMW detector's body and hand keypoints
+(score ≥ 3) in place of the CoTracker3 tracks (`scripts/29_stretch_wholebody.py`,
+`results/round6/stretch_wholebody.md`). Detected per frame, the keypoints do not drift, so the
+stretch goal works; on full clips the three objectives are then nearly tied, and they separate on
+short, off-axis snippets ([ROUND6.md](ROUND6.md)).
 
 **Why it fails.**
 - **Zero-offset residual.** With predicted tracks it is 3.8 px median and 28 px p90 for the
