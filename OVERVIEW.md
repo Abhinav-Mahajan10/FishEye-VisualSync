@@ -88,6 +88,16 @@ far from the image centre, where the methods should differ.
   20 frames apart. Agreement between the views then says nothing about timing, and every
   method fails. A network that looks at one camera at a time is what's needed.
 
+**Round 6: keep the detector's hand points** ([ROUND6.md](ROUND6.md)). Round 5 kept only about 16 body
+joints from the detector, and on the glasses rig only about 4 of them per frame were confident. The same
+detector also finds about 40 points on the hands and fingers, which were thrown away. Keeping them, with
+nothing else changed (same method, same cut, same trials):
+- **10-frame clips:** ours goes from 31 % to **65 %** exact; better on all 12 sequences.
+- **10-frame clips, joints more than 60° off-axis:** ours 34 %, naive 19 %, rectify 18 % (all three
+  get the hand points). Ours beats naive on 11 of 12 sequences and rectify on 11 of 12.
+- **Weighting each point by the detector's own confidence did not help:** that confidence barely
+  predicts the detector's real error.
+
 ## What it all means
 
 - **The core idea holds.** Handling the fisheye lens exactly (ours) matters for points near

@@ -1,6 +1,8 @@
 """Round 5 figure: exact offset recovery on the 12 head-mounted RW sequences, by regime, for
 projected GT joints, the off-the-shelf detector (RTMW, real, sync-free) and the egocentric
 heatmap network with a shuffled partner (sync-free). Error bars: 95 % sequence-level bootstrap.
+Round 6 adds a fourth panel (drawn last, so the first three are unchanged): the same RTMW detector
+with its hand keypoints kept (results/round6/ego_offsets_rtmw_hands.csv, see ROUND6.md).
 Output: results/fig_ego_rw.png
 """
 import os
@@ -16,13 +18,16 @@ ST = {"ray": dict(color="#257de0", label="ray + tangent Sampson (ours)", hatch=N
 TXT, GRID = "#333333", "#e5e5e5"
 plt.rcParams.update({"font.size": 10, "axes.edgecolor": "#999999", "axes.labelcolor": TXT, "xtick.color": TXT,
                      "ytick.color": TXT, "axes.spines.top": False, "axes.spines.right": False})
-d = pd.read_csv(f"{R}/stretch/ego_offsets.csv"); d["exact"] = (d.error == 0) * 100.0
+d = pd.read_csv(f"{R}/stretch/ego_offsets.csv")
+d = pd.concat([d, pd.read_csv(f"{R}/round6/ego_offsets_rtmw_hands.csv")], ignore_index=True)
+d["exact"] = (d.error == 0) * 100.0
 REG = [("full", "all", "full clip\nall joints"), ("full", ">=60", "full clip\njoints ≥ 60°"),
        ("snippet10", ">=45", "10 frames\njoints ≥ 45°"), ("snippet10", ">=60", "10 frames\njoints ≥ 60°")]
 SRC = [("gt", "projected GT joints (ideal)"), ("rtmw", "RTMW detector, real video (sync-free)"),
-       ("ego_rw_ft_shuffle", "egocentric heatmap net, shuffled partner (sync-free)")]
+       ("ego_rw_ft_shuffle", "egocentric heatmap net, shuffled partner (sync-free)"),
+       ("rtmw_hands", "RTMW + hand keypoints, real video (round 6)")]
 rng = np.random.default_rng(0)
-fig, axs = plt.subplots(1, 3, figsize=(13, 3.8), sharey=True, layout="constrained")
+fig, axs = plt.subplots(1, 4, figsize=(17, 3.8), sharey=True, layout="constrained")
 for ax, (src, title) in zip(axs, SRC):
     x = np.arange(len(REG)); w = 0.26
     for k, m in enumerate(ST):

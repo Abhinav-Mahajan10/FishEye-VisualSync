@@ -126,4 +126,5 @@ regime does not separate the methods.
 | CoTracker3 tracks, Harmony4D ([round 3](TRACKS_H4D.md)) | 40 % exact, mean error 2.4 frames | 48 %, 1.0 frames | 50 %, 1.0 frames |
 | RTMW detections, Harmony4D ([round 4](DETECTIONS.md)) | 71 % full / 21 % 10-frame | 74 % / 34 % | 77 % / 34 % |
 | RTMW detections, head-mounted RW, 12 sequences ([round 5](EGO_RW.md)) | 77 % full / **13 %** 10-frame ≥ 60° | 83 % / **9 %** | 89 % / **23 %** (wins 11 of 12 sequences vs both) |
+| RTMW + hand keypoints, head-mounted RW, 12 sequences ([round 6](ROUND6.md)) | 83 % full / **19 %** 10-frame ≥ 60° | 90 % / **18 %** | 90 % / **34 %** (wins 11 of 12 vs each, 1 loss vs rectify) |
 | egocentric stereo network joints, head-mounted RW (round 5) | fails off-axis | fails off-axis | fails off-axis (the network couples the two views) |

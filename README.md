@@ -47,6 +47,8 @@ the epipolar constraint evaluated on bearing rays (ray-based), when the naive al
 **Round 4 (per-frame keypoint detections instead of tracks, Harmony4D + UnrealEgo-RW video): see [DETECTIONS.md](DETECTIONS.md).**
 
 **Round 5 (12 real head-mounted sequences, off-axis breakdown, the dataset authors' egocentric network): see [EGO_RW.md](EGO_RW.md).**
+
+**Round 6 (round 5's detector with its hand keypoints kept, and detector-uncertainty weighting): see [ROUND6.md](ROUND6.md).**
 The naive objective fails for observations more than about 45° off-axis, for short snippets,
 and for wide-baseline facing GoPro pairs. Rectification fails beyond about 60–70° off-axis.
 The ray objective holds up in all of these.
