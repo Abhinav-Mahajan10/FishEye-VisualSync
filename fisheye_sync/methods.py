@@ -1,97 +1,33 @@
-"""The three objectives compared in the project.
+"""The three epipolar errors compared in the project, in pixels.
 
-Each method turns a sequence (left/right 2D tracks for the same joints) into
-per-view features once, and then evaluates signed residuals (pixels) for any
-pairing of left frame i with right frame k.
-
-  ray      : unproject with the exact fisheye model, tangent Sampson on b_r^T E b_l.
-  pinhole  : classic Sampson with F = K^-T E K^-1 applied to the raw distorted pixels,
-             K = the pinhole a naive user reads off the fisheye calibration.
-  rectify  : map each observation into one virtual perspective view per camera
-             (same optical axis, FOV given), drop what falls outside, classic Sampson.
-
-Validity: an observation must lie inside the fisheye image (sensor rectangle and
-image circle) for every method; `rectify` additionally drops what leaves the
-perspective view.
+ray      unproject with the exact lens model, tangent Sampson error (ours)
+pinhole  Sampson error with F = K^-T E K^-1 on the raw distorted pixels, K the pinhole at the image centre
+rectify  map to a virtual perspective view with the same optical axis, Sampson error; points outside it are dropped
 """
-import numpy as np
 
-from .cameras import perspective_for_fov
-from .geometry import essential, fundamental, sampson_pixels, tangent_sampson
+from .cameras import perspective_K
+from .geometry import essential, fundamental, sampson, tangent_sampson
 
 
 class Method:
-    name = "base"
-
-    def __init__(self, cam_l, cam_r, R, t):
-        self.cam_l, self.cam_r = cam_l, cam_r
-        self.R, self.t = np.asarray(R, float), np.asarray(t, float)
-        self.E = essential(self.R, self.t)
-
-    def prepare(self, uv_l, uv_r):
-        """uv_*: (T, J, 2). Stores features and validity masks (T, J)."""
-        raise NotImplementedError
-
-    def residual(self, i, k):
-        """Signed residuals (n, J) for left frames i paired with right frames k (int arrays)."""
-        raise NotImplementedError
+    def __init__(self, name, residual, valid_l, valid_r):
+        self.name, self.residual, self.valid_l, self.valid_r = name, residual, valid_l, valid_r
 
 
-class RayTangentSampson(Method):
-    name = "ray"
-
-    def prepare(self, uv_l, uv_r):
-        self.valid_l = self.cam_l.in_image(uv_l)
-        self.valid_r = self.cam_r.in_image(uv_r)
-        self.b_l = self.cam_l.unproject(uv_l)
-        self.b_r = self.cam_r.unproject(uv_r)
-        self.M_l = self.cam_l.unproject_jacobian(uv_l)
-        self.M_r = self.cam_r.unproject_jacobian(uv_r)
-        return self
-
-    def residual(self, i, k):
-        return tangent_sampson(self.E, self.b_l[i], self.b_r[k], self.M_l[i], self.M_r[k])
-
-
-class PinholeSampson(Method):
-    name = "pinhole"
-
-    def prepare(self, uv_l, uv_r):
-        self.valid_l = self.cam_l.in_image(uv_l)
-        self.valid_r = self.cam_r.in_image(uv_r)
-        self.F = fundamental(self.E, self.cam_l.pinhole_K(), self.cam_r.pinhole_K())
-        self.x_l, self.x_r = np.asarray(uv_l, float), np.asarray(uv_r, float)
-        return self
-
-    def residual(self, i, k):
-        return sampson_pixels(self.F, self.x_l[i], self.x_r[k])
-
-
-class RectifiedSampson(Method):
-    name = "rectify"
-
-    def __init__(self, cam_l, cam_r, R, t, fov_deg=120.0, size=1024):
-        super().__init__(cam_l, cam_r, R, t)
-        self.fov_deg = fov_deg
-        self.persp = perspective_for_fov(fov_deg, size)
-
-    def prepare(self, uv_l, uv_r):
-        fl = self.cam_l.in_image(uv_l)
-        fr = self.cam_r.in_image(uv_r)
-        self.x_l = self.persp.project(self.cam_l.unproject(uv_l))
-        self.x_r = self.persp.project(self.cam_r.unproject(uv_r))
-        self.fish_valid_l, self.fish_valid_r = fl, fr
-        self.valid_l = fl & self.persp.in_image(self.x_l)
-        self.valid_r = fr & self.persp.in_image(self.x_r)
-        # same rotation as each fisheye camera, so E is unchanged
-        self.F = fundamental(self.E, self.persp.K, self.persp.K)
-        return self
-
-    def residual(self, i, k):
-        return sampson_pixels(self.F, self.x_l[i], self.x_r[k])
-
-
-def make_methods(cam_l, cam_r, R, t, fov_deg=120.0):
-    return [RayTangentSampson(cam_l, cam_r, R, t),
-            PinholeSampson(cam_l, cam_r, R, t),
-            RectifiedSampson(cam_l, cam_r, R, t, fov_deg=fov_deg)]
+def make_methods(cam_l, cam_r, R, t, uv_l, uv_r, vis_l=True, vis_r=True, fov=120, size=1024):
+    """uv: (T, J, 2) per view. method.residual(i, k) scores left frames i against right frames k;
+    valid_l / valid_r (T, J) mark the observations a method can use (vis and inside the image)."""
+    E = essential(R, t)
+    vis_l, vis_r = vis_l & cam_l.in_image(uv_l), vis_r & cam_r.in_image(uv_r)
+    b_l, b_r = cam_l.unproject(uv_l), cam_r.unproject(uv_r)
+    M_l, M_r = cam_l.unproject_jacobian(uv_l), cam_r.unproject_jacobian(uv_r)
+    F = fundamental(E, cam_l.K, cam_r.K)
+    K_v = perspective_K(fov, size)
+    F_v = fundamental(E, K_v, K_v)            # the views keep the cameras' orientation, so E is unchanged
+    x_l, x_r = b_l @ K_v.T, b_r @ K_v.T
+    x_l, x_r = x_l[..., :2] / x_l[..., 2:], x_r[..., :2] / x_r[..., 2:]
+    kept_l = vis_l & (b_l[..., 2] > 0) & ((x_l >= 0) & (x_l < size)).all(-1)
+    kept_r = vis_r & (b_r[..., 2] > 0) & ((x_r >= 0) & (x_r < size)).all(-1)
+    return [Method("ray", lambda i, k: tangent_sampson(E, b_l[i], b_r[k], M_l[i], M_r[k]), vis_l, vis_r),
+            Method("pinhole", lambda i, k: sampson(F, uv_l[i], uv_r[k]), vis_l, vis_r),
+            Method("rectify", lambda i, k: sampson(F_v, x_l[i], x_r[k]), kept_l, kept_r)]

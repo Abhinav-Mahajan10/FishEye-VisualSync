@@ -1,0 +1,346 @@
+\documentclass[10pt,twocolumn,letterpaper]{article}
+\usepackage[pagenumbers]{cvpr}
+
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{siunitx}
+\usepackage{microtype}
+\usepackage[pagebackref,breaklinks,colorlinks,allcolors=cvprblue]{hyperref}
+\definecolor{cvprblue}{rgb}{0.21,0.49,0.74}
+\newcommand{\TODO}[1]{\textbf{\color{red}[TODO: #1]}}
+
+\newcommand{\bb}{\mathbf{b}}
+\newcommand{\uu}{\mathbf{u}}
+\newcommand{\E}{\mathbf{E}}
+\newcommand{\F}{\mathbf{F}}
+\newcommand{\M}{\mathbf{M}}
+\DeclareMathOperator*{\argmin}{arg\,min}
+\DeclareMathOperator*{\median}{median}
+
+\def\confName{CVPR}
+\def\confYear{2027}
+
+\title{Synchronizing Fisheye Cameras with Epipolar Geometry on Rays}
+
+\author{Manan Shah \qquad Abhinav Mahajan \qquad Karthik Pullalarevu\\
+Carnegie Mellon University\\
+{\small Code: \url{https://github.com/Abhinav-Mahajan10/FishEye-VisualSync} \quad
+Slides: \href{https://docs.google.com/presentation/d/1u2coKmNuO1cYXyvPv_XgDCQVhPzqU0wQktah0kybl7g}{Google Slides}}}
+
+\begin{document}
+\maketitle
+
+%---------------------------------------------------------------------------------------------
+\begin{abstract}
+Videos from independent cameras rarely start at the same instant, and their time offsets must be known before anything that moves can be reconstructed. VisualSync recovers the offsets from motion the cameras see in common: at the correct offset, corresponding points satisfy the epipolar constraint. It measures violations of the constraint with the Sampson error, which assumes pinhole cameras. Many cameras that need synchronizing, such as head-mounted rigs and action cameras, use fisheye lenses instead. We evaluate the epipolar constraint on the viewing rays of the calibrated lens and measure violations with the tangent Sampson error, which is expressed in pixels of the fisheye image and equals the Sampson error for a pinhole camera. We compare it with the two usual workarounds, ignoring the distortion and rectifying to a perspective view, on one synthetic and two real fisheye datasets. With exact correspondences and long clips, all three recover the offset. Ignoring the distortion fails on points more than about $45^\circ$ from the optical axis, especially in short clips, and rectification fails on points outside its view; the ray-based error recovers the offset in both cases. With a real keypoint detector on head-mounted fisheye video, the ray-based error remains the most accurate on peripheral points. Our experiments also show what limits fisheye synchronization in practice: relative poses estimated by VGGT are about a degree off even on rectified views, which costs more accuracy than the choice of error, and point trackers and keypoint detectors lose accuracy on fisheye images.
+\end{abstract}
+
+%---------------------------------------------------------------------------------------------
+\section{Introduction}
+\label{sec:intro}
+
+Many scenes are filmed by several cameras that are not connected to each other: a performance recorded on phones, a game filmed with action cameras, a person wearing a head-mounted camera in a room with other cameras. To reconstruct anything that moves, frames used together must show the same instant. Hardware synchronization needs wired cameras, and audio needs a shared, clean sound source; most such recordings have neither. Each video then starts at an unknown time offset that must be estimated from the images.
+
+VisualSync~\cite{liu2025visualsync} estimates these offsets from motion that the cameras see in common. Its key observation is geometric. A moving 3D point seen by two cameras at the same instant satisfies the epipolar constraint; seen at different instants, it generally does not. VisualSync estimates camera poses with VGGT~\cite{wang2025vggt}, tracks moving points with CoTracker3~\cite{karaev2025cotracker3}, matches the tracks across views with MASt3R~\cite{leroy2024mast3r}, and searches for the offset that minimizes the Sampson error~\cite{sampson1982,hartley2004mvg} of the matched tracks.
+
+Many of these cameras have fisheye lenses, because a wide field of view covers more of the scene: head-mounted capture rigs~\cite{rhodin2016egocap,akada2022unrealego}, action cameras~\cite{khirodkar2024harmony4d,grauman2024egoexo4d}, and the surround-view cameras of cars~\cite{yogamani2019woodscape,liao2022kitti360}. A fisheye lens does not follow the pinhole model on which the Sampson error is built. It has no fundamental matrix, and the points that satisfy the epipolar constraint lie on a curve rather than a line (\cref{fig:teaser}). Two workarounds are common. The first ignores the distortion and applies the pinhole error to raw fisheye pixels; it is accurate near the image center and increasingly wrong toward the edge. The second rectifies the images to a perspective view; it removes the distortion, but a perspective view cannot hold rays at $90^\circ$ or more from the optical axis and in practice crops much of the periphery. Both lose accuracy exactly where a fisheye sees more than a perspective camera.
+
+We keep VisualSync's offset search and change only how a violation of the epipolar constraint is measured. Each image point is unprojected through the calibrated lens to a viewing ray, the constraint is evaluated on rays, and the violation is measured with the tangent Sampson error of Terekhov and Larsson~\cite{terekhov2023tangent}. This error approximates how far, in pixels of the fisheye image, the two points must move to satisfy the constraint. It reduces to the Sampson error for pinhole cameras, and it needs no rectification and no parameters beyond the calibration.
+
+We compare the three errors by injecting known offsets into synchronized video from a synthetic head-mounted rig~\cite{akada2024egostereo}, a real head-mounted rig~\cite{akada2024egostereo}, and a real ring of action cameras~\cite{khirodkar2024harmony4d}. We find that:
+\begin{itemize}
+\item With exact correspondences over long clips, all three errors recover the offset. The pinhole error is biased away from the image center, but over many frames a wrong offset still raises its median, if only by a thin margin.
+\item The errors differ on short clips and for points far from the optical axis. Beyond about $45^\circ$, the bias of the pinhole error exceeds the motion of one frame; beyond the edge of a $120^\circ$ view, rectification has no points left. The ray-based error recovers the offset in both cases.
+\item With real keypoint detections on head-mounted video, the ray-based error remains the most accurate on peripheral points, but the detections limit its absolute accuracy.
+\item In practice, poses and correspondences matter more than the choice of error. VGGT estimates relative poses more accurately from rectified views than from raw fisheye images, but even its best poses, about $1^\circ$ off, cost more accuracy than the choice of error. Trackers and detectors trained on perspective images lose accuracy on fisheye images.
+\end{itemize}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/teaser.pdf}
+\caption{\textbf{Epipolar geometry of a fisheye pair.} A point on the left hand in the left camera of a head-mounted rig (left, circled) constrains its position in the right camera (right) to the solid curve. The pinhole model predicts the dashed line, which agrees with the curve only near the image center. Real frames and calibration from UnrealEgo-RW~\cite{akada2024egostereo}.}
+\label{fig:teaser}
+\end{figure}
+
+%---------------------------------------------------------------------------------------------
+\section{Related work}
+\label{sec:related}
+
+\paragraph{Video synchronization.}
+Hardware triggers and timecode give exact synchronization but require connected cameras, and audio-based methods~\cite{shrestha2007audio} require a shared sound source. Visual methods align sequences by their spatio-temporal content~\cite{caspi2002spatio,padua2010linear}, by tracked features~\cite{tuytelaars2004sync}, by silhouettes~\cite{sinha2010camera} or by human poses~\cite{takahashi2018human}, or treat the offset as an unknown of two-view geometry~\cite{albl2017unsync}. VisualSync~\cite{liu2025visualsync} combines learned pose estimation, tracking and matching with an epipolar search and works on in-the-wild perspective video. We build on its search and study its geometric error for fisheye cameras.
+
+\paragraph{Fisheye geometry.}
+A fisheye is a central camera: every pixel corresponds to a ray through one center. Fisheye lenses are described by how the angle from the optical axis maps to the image radius, \eg by the polynomial models of Kannala and Brandt~\cite{kannala2006generic} and Scaramuzza \etal~\cite{scaramuzza2006toolbox}, or by the unified and double-sphere models~\cite{geyer2000unifying,mei2007single,usenko2018double}. Epipolar geometry holds on rays for any central camera~\cite{svoboda2002epipolar,micusik2006structure,pagani2011sfm}, with epipolar curves in place of lines. Errors defined directly on rays, such as the algebraic or angular error, are not in pixels and weight points unevenly across a fisheye image. The tangent Sampson error~\cite{terekhov2023tangent} linearizes each camera's projection at the observation and gives a first-order reprojection error in pixels for any central camera. Fisheye pairs can also be rectified to perspective-like images~\cite{abraham2005fisheye}, at the cost of field of view or resolution.
+
+\paragraph{Learned components on fisheye images.}
+The components that make VisualSync practical, pose estimation~\cite{wang2025vggt,leroy2024mast3r}, point tracking~\cite{karaev2025cotracker3} and segmentation~\cite{kirillov2023sam}, are trained mostly on perspective images. Fisheye video is usually rectified before they are applied, which brings back the trade-off above. We measure how a pose estimator, a point tracker and keypoint detectors behave on fisheye input.
+
+%---------------------------------------------------------------------------------------------
+\section{Background: fisheye cameras}
+\label{sec:background}
+
+A central camera maps a 3D point $\mathbf{X}$ in its frame to an image point $\uu = \pi(\mathbf{X})$, and an image point back to a unit viewing ray $\bb = \pi^{-1}(\uu)$. Let $\theta$ be the angle between a ray and the optical axis, and $r$ the distance of its image point from the principal point. A pinhole camera with focal length $f$ has $r = f\tan\theta$, which grows without bound as $\theta \to 90^\circ$, so it cannot image rays at or beyond $90^\circ$. A fisheye lens maps $\theta$ to $r$ by a slowly growing function $r = P(\theta)$, such as a polynomial~\cite{kannala2006generic,scaramuzza2006toolbox}, and can image rays at and beyond $90^\circ$ (\cref{fig:bias}a). Near the axis $P(\theta) \approx f\theta \approx f\tan\theta$: the two models agree near the image center and disagree increasingly toward the edge. We assume that the lens is calibrated, so that $\pi$ and $\pi^{-1}$ can be evaluated.
+
+\paragraph{Epipolar geometry on rays.}
+Let two calibrated central cameras be related by $\mathbf{X}_2 = \mathbf{R}\mathbf{X}_1 + \mathbf{t}$. A 3D point seen along rays $\bb_1$ and $\bb_2$ satisfies the epipolar constraint
+\begin{equation}
+\bb_2^\top \E\, \bb_1 = 0, \qquad \E = [\mathbf{t}]_\times \mathbf{R},
+\label{eq:epipolar}
+\end{equation}
+whatever the lenses~\cite{svoboda2002epipolar,micusik2006structure}. For pinhole cameras with intrinsics $\mathbf{K}_i$, the ray is proportional to $\mathbf{K}_i^{-1}\tilde\uu_i$, where $\tilde\uu$ is the point in homogeneous coordinates. \Cref{eq:epipolar} then becomes $\tilde\uu_2^\top \F \tilde\uu_1 = 0$ with the fundamental matrix $\F = \mathbf{K}_2^{-\top}\E\mathbf{K}_1^{-1}$, and the points $\uu_2$ that satisfy it for a fixed $\uu_1$ form a line. A fisheye has no matrix $\mathbf{K}$, and these points form a curve (\cref{fig:teaser}).
+
+\paragraph{Sampson error.}
+Noisy correspondences do not satisfy \cref{eq:epipolar} exactly. The Sampson error~\cite{sampson1982,hartley2004mvg} measures the violation in pixels. It is the length of the smallest joint displacement of the two image points that satisfies the constraint linearized at the observations:
+\begin{equation}
+e_\mathrm{S} = \frac{\tilde\uu_2^\top \F \tilde\uu_1}{\sqrt{(\F\tilde\uu_1)_1^2 + (\F\tilde\uu_1)_2^2 + (\F^\top\tilde\uu_2)_1^2 + (\F^\top\tilde\uu_2)_2^2}},
+\label{eq:sampson}
+\end{equation}
+where $(\cdot)_k$ is the $k$-th entry of a vector.
+
+%---------------------------------------------------------------------------------------------
+\section{Method}
+\label{sec:method}
+
+Consider two videos of one scene, and suppose that frame $k$ of the first and frame $k-\Delta$ of the second are taken at the same instant. We want the integer offset $\Delta$. Let $\uu_1^{k,j}$ and $\uu_2^{k,j}$ be the image positions of a physical point $j$, such as a body joint or a tracked surface point, in frame $k$ of each video. For a candidate offset $\delta$, we pair frame $k$ of the first video with frame $k-\delta$ of the second and score the pairing by
+\begin{equation}
+C(\delta) = \median_{(k,j)\in\mathcal{V}(\delta)} \big| e\big(\uu_1^{k,j}, \uu_2^{k-\delta,j}\big) \big|,
+\label{eq:cost}
+\end{equation}
+where $e$ is an epipolar error and $\mathcal{V}(\delta)$ holds the pairs observed in both frames. The estimate is $\hat\Delta = \argmin_{|\delta|\le\delta_{\max}} C(\delta)$. At the correct offset every pair images the same 3D point and $e$ vanishes up to noise; at a wrong offset, moving points violate the constraint. This is the pairwise search of VisualSync~\cite{liu2025visualsync}, except that we aggregate with a median, for robustness to bad correspondences. VisualSync then combines the pairwise offsets of many camera pairs into one offset per camera; that step does not involve the lens, and we leave it unchanged.
+
+The search rests on one property of the error: it must vanish at the correct offset for every correspondence, wherever it lies in the image, and grow with the motion of the points at a wrong offset. An error that is biased at the correct offset competes with this timing signal, and the search fails wherever the bias exceeds the motion of a point between two frames. The Sampson error has this property for pinhole cameras. For fisheye cameras we compare three choices of $e$.
+
+\paragraph{Pinhole error on raw pixels.}
+The simplest choice ignores the distortion. It builds $\F$ from $\E$ and the pinhole $\mathbf{K}$ that matches the lens at the image center, and applies \cref{eq:sampson} to raw fisheye pixels. For exact correspondences at the correct offset this error is not zero: its bias is small near the image center and grows with $\theta$.
+
+\paragraph{Rectification.}
+The second choice maps each point through the lens model to its ray, reprojects the ray into a virtual perspective camera with the same center and orientation and a field of view $\phi$, and applies \cref{eq:sampson} with $\F = \mathbf{K}_v^{-\top}\E\mathbf{K}_v^{-1}$. This is exact for points inside the view. Points outside it, at least those with $\theta > \phi/2$, are discarded. We use $\phi = 120^\circ$, a common compromise between coverage and the stretching of the periphery.
+
+\paragraph{Rays with the tangent Sampson error (ours).}
+We evaluate \cref{eq:epipolar} on the rays themselves, $\bb_i = \pi_i^{-1}(\uu_i)$, which is exact for every point the lens sees. To express a violation in pixels, we follow Terekhov and Larsson~\cite{terekhov2023tangent}. Linearizing each unprojection at the observation, $\bb_i(\uu_i + \boldsymbol\epsilon_i) \approx \bb_i + \M_i \boldsymbol\epsilon_i$ with the $3\times2$ Jacobian $\M_i = \partial\pi_i^{-1}/\partial\uu$, the smallest displacement $(\boldsymbol\epsilon_1, \boldsymbol\epsilon_2)$ that satisfies the linearized constraint has length
+\begin{equation}
+e_\mathrm{T} = \frac{\bb_2^\top \E\, \bb_1}{\sqrt{\|\M_1^\top \E^\top \bb_2\|^2 + \|\M_2^\top \E\, \bb_1\|^2}}.
+\label{eq:tangent}
+\end{equation}
+The numerator is the algebraic violation of \cref{eq:epipolar}; the denominator is its rate of change per pixel of image motion. For a pinhole camera, $\bb = \mathbf{K}^{-1}\tilde\uu$ and $\M$ is the first two columns of $\mathbf{K}^{-1}$, and \cref{eq:tangent} equals \cref{eq:sampson} (\cref{sec:appendix}). The tangent Sampson error is therefore the Sampson error of the actual camera rather than of an assumed pinhole.
+
+Three properties matter for synchronization. First, $e_\mathrm{T}$ is zero for exact correspondences at the correct offset, for any lens and any $\theta$. Second, it keeps every point the lens sees, including rays at and beyond $90^\circ$. Third, it is measured in pixels of the original image, the units of the noise of the tracker or detector that produced the points; the median in \cref{eq:cost} therefore treats the center and the periphery alike. The algebraic violation alone lacks this property: its scale depends on where in the image a point lies. The only requirements are a calibrated lens model, its inverse and the Jacobian of the inverse. Where a lens model has no closed-form inverse, we invert its radial polynomial with Newton's method, and we compute $\M$ by central differences; both cost little compared with the search.
+
+%---------------------------------------------------------------------------------------------
+\section{Experiments}
+\label{sec:experiments}
+
+\subsection{Setup}
+
+\paragraph{Datasets.}
+We use three fisheye datasets with synchronized video and calibration (\cref{tab:datasets}). \emph{UnrealEgo2}~\cite{akada2024egostereo} is synthetic: two fisheye cameras on a pair of glasses, \SI{12}{cm} apart and nearly parallel, look down at the wearer, whose hands and feet often appear near the image edge. \emph{UnrealEgo-RW}~\cite{akada2024egostereo} uses the same rig design with real people in a studio. \emph{Harmony4D}~\cite{khirodkar2024harmony4d} films two interacting people with a ring of about 20 static GoPro cameras, with baselines of 1--\SI{4}{m} and angles between optical axes from $0^\circ$ to $180^\circ$; the people stay near the image centers.
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+& UnrealEgo2 & UnrealEgo-RW & Harmony4D \\
+\midrule
+capture & synthetic & real & real \\
+rig & head-mounted & head-mounted & GoPro ring \\
+lens model & Scaramuzza & Scaramuzza & Kannala--Brandt \\
+image (px) & $1024^2$ & $872^2$ & $3840{\times}2160$ \\
+baseline & 12\,cm & 12\,cm & 1--4\,m \\
+exact corr. & 25 seq. & 12 seq. & 132 pairs \\
+real video & -- & 12 seq. & 12 pairs \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Datasets} and the sequences or camera pairs we use with exact correspondences and with real video.}
+\label{tab:datasets}
+\end{table}
+
+\paragraph{Correspondences.}
+\emph{Exact} correspondences are the datasets' 3D body joints projected through the calibration: 16 joints of the wearer for UnrealEgo and 17 COCO joints for each of the two people in Harmony4D. For UnrealEgo-RW these are the dataset's own 2D annotations, which are projections of motion-capture joints; they are exact correspondences on real motion. \emph{Real} correspondences come from video: the RTMW whole-body keypoint detector~\cite{jiang2024rtmw}, run on every frame, keeping joints with score at least 3, and CoTracker3 tracks~\cite{karaev2025cotracker3} seeded at the joints. In Harmony4D, detected people are assigned to the two identities with the ground-truth skeletons; this is the only use of ground truth for real correspondences.
+
+\paragraph{Calibration.}
+Intrinsics come from the datasets. Harmony4D provides the camera poses. UnrealEgo provides camera-frame 3D joints but no extrinsics, so we fit the relative pose to these joints on held-out sequences; on UnrealEgo-RW it differs by up to $2^\circ$ between capture sessions, and we fit one pose per session. We replace the calibrated pose with estimated poses in \cref{sec:practice}.
+
+\paragraph{Protocol.}
+The datasets are synchronized, so the true offset is known. We delay one video by $\Delta \in \{0, \pm1, \pm2, \pm3, \pm5, \pm8, \pm12\}$ frames and search $\delta \in [-15, 15]$. On \emph{full clips}, both videos are trimmed to $T-24$ frames, where $T$ is the sequence length. On \emph{snippets}, a segment of $N$ frames of one video is aligned against the whole other video, with $\Delta \in \{\pm1, \pm3, \pm8\}$ and six random segment starts per offset; this models a short stretch of shared motion. To study the periphery, we keep only correspondences whose larger off-axis angle $\theta$, over the two views, falls in a given band.
+
+\paragraph{Metric.}
+We report the \emph{exact recovery rate}: the percentage of trials with $\hat\Delta = \Delta$. We count in frames because not all datasets document their frame rate. When all errors reach $100\%$, we also report the \emph{margin} $C(\delta^\ast)/C(\Delta)$, where $\delta^\ast$ is the best wrong offset; a margin near 1 means the correct offset barely wins.
+
+\subsection{Exact correspondences}
+\label{sec:exact}
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{2.8pt}
+\begin{tabular}{@{}llccc@{}}
+\toprule
+& & pinhole & rectify & rays (ours) \\
+\midrule
+\multirow{3}{*}{UnrealEgo2}
+& error at $\Delta$ (px) & 4.00 & 0.001 & 0.001 \\
+& margin, median & 2.5$\times$ & 4070$\times$ & 3960$\times$ \\
+& margin, worst & 1.07$\times$ & 2207$\times$ & 1813$\times$ \\
+\midrule
+\multirow{2}{*}{UnrealEgo-RW}
+& error at $\Delta$ (px) & 1.32 & $10^{-5}$ & $10^{-5}$ \\
+& margin, worst & 1.65$\times$ & $>10^{5}$ & $>10^{5}$ \\
+\midrule
+\multirow{2}{*}{Harmony4D}
+& exact, all pairs & 95.5 & 100 & 100 \\
+& exact, facing pairs & 91.1 & 100 & 100 \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Full clips with exact correspondences.} All three errors recover every offset on UnrealEgo2 (325 trials) and UnrealEgo-RW (156 trials), but the pinhole error does so by a thin margin. On Harmony4D (1716 trials) it fails on $4.5\%$ of trials, most often for cameras that face each other ($135$--$180^\circ$ between optical axes). Errors at $\Delta$ are medians over all correspondences.}
+\label{tab:full}
+\end{table}
+
+\paragraph{On full clips, all three errors work.}
+\Cref{tab:full} shows that every error recovers every injected offset on full clips of both head-mounted datasets. The ray-based and rectified errors are zero at the correct offset up to numerical precision, while the median pinhole error is about 4 pixels on UnrealEgo2. The pinhole error still finds the correct offset, but by a small margin: in its worst trial the correct offset wins by $7\%$. On Harmony4D, where cameras face each other across the room, the pinhole error fails on $8.9\%$ of trials for facing pairs.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/bias.pdf}
+\caption{\textbf{Why the pinhole error fails off-axis.} (a) Image radius as a function of the off-axis angle for the UnrealEgo-RW lens and for the pinhole that matches it at the center. (b) Median pinhole error at the correct offset (bias) and median ray-based error after a one-frame shift (the signal the search relies on), by off-axis band, on UnrealEgo2. Beyond $45^\circ$ the bias exceeds the signal.}
+\label{fig:bias}
+\end{figure}
+
+\paragraph{The pinhole error is biased off-axis.}
+\Cref{fig:bias}b compares the bias of the pinhole error at the correct offset with the signal that the search relies on, the error after a one-frame shift. Below $30^\circ$ the bias is under one pixel, a sixth of the signal; between $30^\circ$ and $45^\circ$ the two are about equal; beyond $45^\circ$ the bias is three to five times the signal. A one-frame shift still raises the error in every band, so on full clips the median rises too, which is why the pinhole error succeeds by a thin margin.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/failure_map.pdf}
+\caption{\textbf{Exact recovery by off-axis band} with exact correspondences, for 10-frame snippets (left two panels) and full clips (right two panels). Only correspondences whose larger off-axis angle lies in the band are used. The pinhole error fails beyond $45^\circ$; rectification to a $120^\circ$ view has no correspondences left beyond about $70^\circ$; the ray-based error degrades only where correspondences become scarce.}
+\label{fig:failure}
+\end{figure*}
+
+\paragraph{Off-axis points and short clips separate the errors.}
+\Cref{fig:failure} restricts the search to one band of off-axis angles. With 10-frame snippets between $45^\circ$ and $60^\circ$, the pinhole error recovers $37\%$ of offsets on UnrealEgo2 and $27\%$ on UnrealEgo-RW, while both calibrated errors recover $99\%$. Beyond $70^\circ$, rectification has no correspondences left and recovers none; the ray-based error recovers $66\%$ and $48\%$. Its remaining failures come from the scarcity of correspondences in that band: on full clips it recovers $92\%$ and $83\%$. Rectification also discards points at moderate angles that fall outside the square view: $10.8\%$ of all UnrealEgo2 correspondences, including $21\%$ of the hands. On Harmony4D, where people stay near the image centers, rectification keeps every correspondence and matches the ray-based error, while the pinhole error recovers $70\%$ of offsets from 3-frame snippets.
+
+\subsection{Real correspondences}
+\label{sec:real}
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}llccc@{}}
+\toprule
+correspondences & regime & pinhole & rectify & rays \\
+\midrule
+\multicolumn{5}{@{}l}{\emph{Harmony4D, 12 camera pairs}} \\
+exact & 10-frame & 61 & 100 & 100 \\
+CoTracker3 & full & 40 & 48 & 50 \\
+RTMW & full & 71 & 74 & 77 \\
+RTMW & 10-frame & 22 & 36 & 37 \\
+\midrule
+\multicolumn{5}{@{}l}{\emph{UnrealEgo-RW, 12 sequences, joints $\ge 60^\circ$ off-axis}} \\
+exact & 10-frame & 22 & 89 & 99 \\
+RTMW & full & 42 & 45 & 61 \\
+RTMW & 10-frame & 12 & 7 & 19 \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Real correspondences.} Exact recovery (\%). With real correspondences, the ray-based error recovers the most offsets in every setting, but far fewer than with exact correspondences.}
+\label{tab:real}
+\end{table}
+
+\paragraph{Detections on Harmony4D.}
+With RTMW detections (\cref{tab:real}, top), all errors recover the offset less often than with exact joints, because detections are a median of 10--\SI{16}{px} off in 4K images. The ray-based error recovers $77\%$ of offsets on full clips, against $71\%$ for the pinhole error, and makes smaller mistakes (mean 0.23 against 0.57 frames). On 10-frame snippets it recovers $37\%$ against $22\%$. Rectification matches the ray-based error because the people stay near the image centers.
+
+\paragraph{Detections on head-mounted video.}
+Head-mounted fisheye video is harder for the detector, which was trained on people seen from the front rather than on one's own body seen from above. The head and legs are detected a median of 140--\SI{250}{px} off, and the confident detections are mostly hands and forearms, which lie near the image edge on this rig. On these peripheral joints the ray-based error recovers $19\%$ of offsets from 10-frame snippets, against $12\%$ for the pinhole error and $7\%$ for rectification (\cref{tab:real}, bottom). Across sequences (\cref{fig:rw}), the ray-based error beats the pinhole error in 9 of 12 and loses in one, by $+7.2$ points on average (95\% bootstrap interval over sequences $[+3.0, +10.9]$), and beats rectification in 11 of 12 without a loss, by $+12.3$ $[+8.1, +16.7]$. The per-sequence counts change with the random snippet starts, but the average advantage over the pinhole error stays between $+5$ and $+10$ points over six other draws, and the ranking holds for detector thresholds of 2 and 5.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/rw_sequences.pdf}
+\caption{\textbf{Real detections on head-mounted fisheye video.} Exact recovery per UnrealEgo-RW sequence, RTMW detections, 10-frame snippets, joints at least $60^\circ$ off-axis. The ray-based error is at least as high as both alternatives in 11 of 12 sequences.}
+\label{fig:rw}
+\end{figure}
+
+\paragraph{Trackers and stereo networks.}
+CoTracker3 tracks are worse than detections on Harmony4D: they drift and jump between the two people, and one in ten lies 50--\SI{330}{px} from its joint. Every error recovers at most half the offsets (\cref{tab:real}). We also tried the stereo joint network released with UnrealEgo-RW~\cite{akada2024egostereo}, which sees both views at once. When we feed it frame pairs that are 1 to 20 frames apart, its joints still agree across the views to within 1.5--\SI{1.8}{px} (ray-based error, median over sequences), while the exact joints of the same frames disagree by 3 to \SI{19}{px}. The network has learned to make the two views consistent, so its joints carry almost no timing information. Correspondences for synchronization must come from each view independently.
+
+\subsection{What limits fisheye synchronization in practice}
+\label{sec:practice}
+
+So far the relative poses came from calibration. We now ask how accurate they must be, and how accurate a learned pose estimator is on fisheye images.
+
+\paragraph{Sensitivity to pose error and pixel noise.}
+We perturb the calibrated relative pose by a rotation of angle $\alpha$ about a random axis, or add Gaussian noise of standard deviation $\sigma$ to every exact correspondence, and repeat the 10-frame experiment (\cref{fig:sensitivity}). On the peripheral joints of UnrealEgo-RW, the ray-based error stays ahead of both alternatives at every level and still recovers half of the offsets at $\alpha = 2^\circ$ or $\sigma = \SI{8}{px}$. On all joints, where the three errors agree without perturbation, it is slightly less robust to rotation error ($55\%$ against $66\%$ for the pinhole error at $\alpha = 2^\circ$). Harmony4D is far more sensitive: at $\alpha = 0.25^\circ$ the calibrated errors drop to $62\%$, at $1^\circ$ all three recover $25\%$, and an error of $0.1^\circ$ in the direction of the translation brings the calibrated errors down to $60\%$. The difference is one of scale. A rotation error $\alpha$ displaces an epipolar curve by about $f\alpha$ pixels, which must stay below the motion of a point between frames. On the 4K GoPros, $f \approx \SI{1760}{px}$, and $0.25^\circ$ displaces the curves by \SI{7.7}{px}, about the median per-frame motion of a joint; on the head-mounted cameras, $f \approx \SI{277}{px}$, and the same error displaces them by \SI{1.2}{px}. Pixel noise likewise hurts once it approaches the per-frame motion.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\linewidth]{figures/sensitivity.pdf}
+\caption{\textbf{Sensitivity to pose error and correspondence noise.} Exact recovery on 10-frame snippets with exact correspondences, after rotating the calibrated relative pose by $\alpha$ about a random axis (left two panels) or adding Gaussian pixel noise $\sigma$ (right two panels). Five random axes or three noise seeds per level; UnrealEgo-RW uses joints at least $60^\circ$ off-axis.}
+\label{fig:sensitivity}
+\end{figure*}
+
+\paragraph{Poses from VGGT.}
+VisualSync estimates camera poses with VGGT~\cite{wang2025vggt}. We run VGGT on one frame from each of the ${\sim}20$ cameras of every Harmony4D scene, and on four stereo frames of every UnrealEgo-RW sequence, using either the raw fisheye images or perspective views rectified with the calibrated lens. We then repeat the 10-frame experiment with exact correspondences and the estimated relative poses (\cref{tab:vggt}). VGGT is more accurate on rectified views than on raw fisheye images: the median rotation error falls from $2.9^\circ$ to $0.8^\circ$ on Harmony4D and from $4.1^\circ$ to $1.2^\circ$ on UnrealEgo-RW, and a $90^\circ$ view works better than a $120^\circ$ one. On Harmony4D, even the best poses lie where \cref{fig:sensitivity} predicts failure: every error recovers about a quarter of the offsets, and the differences between the errors vanish. On the head-mounted rig, the direction of the \SI{12}{cm} baseline is off by $9^\circ$ or more, and in our sweeps a translation-direction error of $4^\circ$ already halves the recovery on peripheral joints. The ray-based error keeps its lead but recovers only $30\%$ of the offsets. Rectification thus helps the pose estimator and combines naturally with our error, but pose accuracy, not the choice of error, then limits synchronization.
+
+\begin{table}[t]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{2.8pt}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+pose & rot.\ (°) & transl.\ (°) & pinhole & rectify & rays \\
+\midrule
+\multicolumn{6}{@{}l}{\emph{Harmony4D, 12 camera pairs, all joints}} \\
+calibration & -- & -- & 61 & 100 & 100 \\
+VGGT, raw fisheye & 2.9 & 3.0 & 12 & 12 & 12 \\
+VGGT, rectified $90^\circ$ & 0.8 & 1.1 & 24 & 28 & 27 \\
+VGGT, rectified $120^\circ$ & 2.2 & 1.7 & 20 & 14 & 14 \\
+\midrule
+\multicolumn{6}{@{}l}{\emph{UnrealEgo-RW, 12 sequences, joints $\ge 60^\circ$ off-axis}} \\
+calibration & -- & -- & 22 & 89 & 99 \\
+VGGT, raw fisheye & 4.1 & 27.4 & 13 & 7 & 14 \\
+VGGT, rectified $90^\circ$ & 1.2 & 8.9 & 18 & 12 & 30 \\
+VGGT, rectified $120^\circ$ & 1.9 & 14.4 & 13 & 6 & 19 \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Poses from VGGT.} Median rotation and translation-direction errors of the relative poses, and exact recovery (\%) on 10-frame snippets with exact correspondences and these poses.}
+\label{tab:vggt}
+\end{table}
+
+%---------------------------------------------------------------------------------------------
+\section{Discussion}
+
+\paragraph{When does the lens model matter?}
+Less often than one might expect. Over a long clip, a wrong offset raises the error of nearly every correspondence, and the median finds the correct offset even when the pinhole error is strongly biased for many of them; when the people stay near the image centers, as in Harmony4D, rectification loses nothing either. The ray-based error matters when the timing signal comes from the periphery or from few frames: hands and feet seen by a head-mounted rig, a short stretch of shared motion, or cameras that face each other. With an accurate calibration it is never worse than the alternatives and needs nothing beyond the lens model.
+
+\paragraph{What matters more.}
+Epipolar synchronization needs poses accurate to a fraction of a degree and correspondences accurate to a fraction of the per-frame motion. On fisheye video both are harder to obtain than the error is to fix, because pose estimators, trackers and detectors are trained on perspective images. Fisheye-aware pose estimation and correspondence are, in our view, the most useful next steps.
+
+\paragraph{Limitations.}
+We assume calibrated intrinsics, and except in \cref{sec:practice} the relative poses come from the datasets. We estimate integer offsets between two cameras and leave VisualSync's multi-camera stage unchanged. Our real-video evaluation is small, 12 sequences from one studio and 12 camera pairs from three scenes, and uses ground truth to assign identities in Harmony4D. The UnrealEgo-RW annotations are projections of motion capture rather than image measurements.
+
+\section{Conclusion}
+
+Evaluating the epipolar constraint on the rays of the calibrated lens, with the tangent Sampson error, extends VisualSync's offset search to fisheye cameras without rectification. It matches the alternatives on easy data and recovers the offset where they fail, at the periphery and with little shared motion, also with real detections. The larger obstacles lie in the learned components that supply poses and correspondences.
+
+%---------------------------------------------------------------------------------------------
+{
+\small
+\bibliographystyle{ieeenat_fullname}
+\bibliography{refs}
+}
+
+%---------------------------------------------------------------------------------------------
+\appendix
+\section{The tangent Sampson error}
+\label{sec:appendix}
+
+\paragraph{Derivation.}
+Let $g(\uu_1, \uu_2) = \bb_2(\uu_2)^\top \E\, \bb_1(\uu_1)$. To first order, displacing the observations by $\boldsymbol\epsilon = (\boldsymbol\epsilon_1, \boldsymbol\epsilon_2) \in \mathbb{R}^4$ changes $g$ to $g + \mathbf{J}\boldsymbol\epsilon$, with the row vector $\mathbf{J} = \big[\bb_2^\top\E\M_1,\ \bb_1^\top\E^\top\M_2\big]$. The smallest $\boldsymbol\epsilon$ with $g + \mathbf{J}\boldsymbol\epsilon = 0$ is $\boldsymbol\epsilon = -\mathbf{J}^\top g / \|\mathbf{J}\|^2$, of length $|g|/\|\mathbf{J}\|$, which is \cref{eq:tangent}.
+
+\paragraph{Pinhole case.}
+For a pinhole camera take the unnormalized ray $\bb_i = \mathbf{K}_i^{-1}\tilde\uu_i$. Its Jacobian is $\M_i = \mathbf{K}_i^{-1}\mathbf{S}$ with $\mathbf{S} = [\mathbf{I}_2\ \mathbf{0}]^\top$. Then $g = \tilde\uu_2^\top\F\tilde\uu_1$ and $\M_1^\top\E^\top\bb_2 = \mathbf{S}^\top\F^\top\tilde\uu_2$, $\M_2^\top\E\,\bb_1 = \mathbf{S}^\top\F\tilde\uu_1$, so \cref{eq:tangent} equals \cref{eq:sampson}. Normalizing the rays to unit length scales $g$ and both gradient terms by the same factors at a point that satisfies the constraint, so the two errors agree to first order.
+
+\end{document}

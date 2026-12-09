@@ -1,70 +1,75 @@
-"""Integer time-offset search (written from scratch, no VisualSync code).
+"""The offset-search protocol shared by every experiment.
 
-Offset convention: the right stream is the left stream delayed by `d` frames,
-i.e. left local frame i shows the same instant as right local frame i - d.
-For a candidate offset c we pair left i with right i - c over all frames where
-both exist, and score the pairing with a robust mean of |residual| over all
-(frame, joint) observations visible in both views. The estimate is the argmin.
+Frames are indexed in the synchronised sequence. Injecting offset d makes the right video start d frames
+after the left one; both clips are T - 2M frames long. A candidate c pairs left frame g with right frame
+g + d - c, so c = d is correct. The cost of a candidate is the median |error| over the pairs that are
+visible in both views and inside the subset; the estimate is the candidate with the lowest cost, and a
+trial without any usable pair has no estimate (it counts as a failure).
+
+full clip     the left clip against the right clip, at least 10 frame pairs per candidate
+snippet N     N consecutive left-clip frames against the right video, at least max(2, N // 2) frame pairs,
+              6 random starts per injected offset in SNIPPET_OFFSETS
+subsets       correspondences whose larger off-axis angle of the two views (from the observed points)
+              lies in the band
 """
+import zlib
+
 import numpy as np
 
-
-def huber_mean(a, delta):
-    a = np.abs(a)
-    return np.mean(np.where(a <= delta, 0.5 * a ** 2, delta * (a - 0.5 * delta)))
-
-
-def robust_cost(res, kind="median", huber_delta=2.0):
-    if res.size == 0:
-        return np.nan
-    if kind == "median":
-        return float(np.median(np.abs(res)))
-    if kind == "huber":
-        return float(huber_mean(res, huber_delta))
-    raise ValueError(kind)
+M = 12
+OFFSETS = [0, 1, -1, 2, -2, 3, -3, 5, -5, 8, -8, 12, -12]
+SNIPPET_OFFSETS = [1, -1, 3, -3, 8, -8]
+CANDIDATES = np.arange(-15, 16)
+STARTS = 6
+SUBSETS = {"all": (0, np.inf), "0-30": (0, 30), "30-45": (30, 45), "45-60": (45, 60), "60-70": (60, 70),
+           "70-80": (70, 80), ">=45": (45, np.inf), ">=60": (60, np.inf)}
 
 
-def make_clips(T, d, max_inject):
-    """Original-frame index arrays of the two clips for an injected offset d.
-
-    Both clips have the same length N = T - 2*max_inject (independent of d, so all
-    injected offsets are scored on equally long clips). The left clip starts at
-    frame max_inject, the right clip starts d frames later.
-    """
-    N = T - 2 * max_inject
-    assert N > 0
-    a0 = max_inject
-    return np.arange(a0, a0 + N), np.arange(a0 + d, a0 + d + N)
+def rng(*key):
+    """Generator seeded by a string key, the same in every process."""
+    return np.random.default_rng(zlib.crc32(" ".join(map(str, key)).encode()))
 
 
-def cost_curve(method, left_idx, right_idx, candidates, kind="median", huber_delta=2.0,
-               joint_mask=None, min_overlap=10):
-    """Cost for each candidate offset.
-
-    left_idx / right_idx: original frame indices of the two clips (method.prepare was
-    run on the full synchronised sequence, so features are indexed by original frame).
-    """
-    N_l, N_r = len(left_idx), len(right_idx)
-    costs, counts = [], []
-    for c in candidates:
-        i = np.arange(N_l)
-        k = i - c
-        ok = (k >= 0) & (k < N_r)
-        i, k = i[ok], k[ok]
-        if len(i) < min_overlap:
-            costs.append(np.nan); counts.append(0); continue
-        gi, gk = left_idx[i], right_idx[k]
-        vis = method.valid_l[gi] & method.valid_r[gk]
-        if joint_mask is not None:
-            vis = vis & joint_mask[None, :]
-        res = method.residual(gi, gk)
-        r = res[vis]
-        r = r[np.isfinite(r)]
-        costs.append(robust_cost(r, kind, huber_delta)); counts.append(r.size)
-    return np.array(costs), np.array(counts)
+def trials(unit, T, regimes, offsets=OFFSETS):
+    """(regime, d, left frames, end of the right video, minimum pairs) for every trial on one unit.
+    Snippet starts depend only on the unit and N, so every source and method sees the same snippets."""
+    left = np.arange(M, T - M)
+    for regime in regimes:
+        if regime == "full":
+            for d in offsets:
+                yield "full", d, left, T - M + d, 10
+            continue
+        starts = rng(unit, regime).integers(0, len(left) - regime, size=(len(SNIPPET_OFFSETS), STARTS))
+        for d, ss in zip(SNIPPET_OFFSETS, starts):
+            if d in offsets:
+                for s in ss:
+                    yield f"snippet{regime}", d, left[s:s + regime], T, max(2, regime // 2)
 
 
-def estimate_offset(costs, candidates):
-    if np.all(~np.isfinite(costs)):
-        return None
-    return int(candidates[int(np.nanargmin(costs))])
+def evaluate(methods, ang_l, ang_r, info, regimes, subsets=("all",), offsets=OFFSETS):
+    """One row per trial, method and subset. info: the leading columns (dataset, unit, source, ...).
+    ang_l / ang_r: (T, J) off-axis angles of the observed points."""
+    bands = [SUBSETS[s] for s in subsets]
+    rows = []
+    for regime, d, left, end, min_pairs in trials(info["unit"], len(ang_l), regimes, offsets):
+        for m in methods:
+            costs = np.full((len(bands), len(CANDIDATES)), np.nan)
+            for j, c in enumerate(CANDIDATES):
+                right = left + d - c
+                ok = (right >= M + d) & (right < end)
+                if ok.sum() < min_pairs:
+                    continue
+                i, k = left[ok], right[ok]
+                err = np.abs(m.residual(i, k))
+                valid = m.valid_l[i] & m.valid_r[k] & np.isfinite(err)
+                ang = np.maximum(ang_l[i], ang_r[k])
+                for b, (lo, hi) in enumerate(bands):
+                    e = err[valid & (ang >= lo) & (ang < hi)]
+                    if e.size:
+                        costs[b, j] = np.median(e)
+            for s, cost in zip(subsets, costs):
+                est = CANDIDATES[np.nanargmin(cost)] if np.isfinite(cost).any() else np.nan
+                rows.append(dict(info, regime=regime, subset=s, method=m.name, injected=d, estimate=est,
+                                 error=abs(est - d), cost_true=cost[CANDIDATES == d][0],
+                                 cost_wrong=np.fmin.reduce(cost[CANDIDATES != d])))
+    return rows

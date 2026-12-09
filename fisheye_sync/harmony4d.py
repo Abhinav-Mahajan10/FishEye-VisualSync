@@ -1,11 +1,9 @@
-"""Harmony4D (NeurIPS 2024) exo GoPro rig: calibration, camera poses, 3D joints.
+"""Harmony4D exo GoPro rig: calibration, camera poses and 3D joints (2 people x COCO-17).
 
-Conventions follow the authors' EgoHumans/Harmony4D code (lib/datasets/exo_camera.py):
-  world = aria01 coordinates (metres); X_colmap = T_colmap<-aria01 @ X (similarity, scale ~1.8);
-  X_cam = R_c X_colmap + t_c with (R_c, t_c) from COLMAP images.txt (world-to-camera,
-  quaternion QW QX QY QZ); intrinsics OPENCV_FISHEYE (fx fy cx cy k1 k2 k3 k4).
-The exo cameras are static (repeated COLMAP registrations agree to < 0.01 deg); we use
-the median over registrations. 3D joints: COCO-17 per person, (x, y, z, conf).
+Conventions follow the authors' code (lib/datasets/exo_camera.py): world = aria01 coordinates,
+X_colmap = T_colmap<-aria01 X (a similarity), X_cam = R_c X_colmap + t_c from COLMAP images.txt
+(world-to-camera, quaternion qw qx qy qz), intrinsics OPENCV_FISHEYE (fx fy cx cy k1..k4). The exo
+cameras are static; repeated COLMAP registrations agree to < 0.01 deg and we take their mean.
 """
 import glob
 import os
@@ -17,85 +15,76 @@ from scipy.spatial.transform import Rotation
 from .cameras import OpenCVFisheyeCamera
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "data", "raw", "h4d"))
-COCO17 = ["nose", "left_eye", "right_eye", "left_ear", "right_ear", "left_shoulder", "right_shoulder",
-          "left_elbow", "right_elbow", "left_wrist", "right_wrist", "left_hip", "right_hip",
-          "left_knee", "right_knee", "left_ankle", "right_ankle"]
-COCO17_TYPES = ["head"] * 5 + ["shoulder"] * 2 + ["elbow"] * 2 + ["hand"] * 2 + ["hip"] * 2 + \
-               ["knee"] * 2 + ["foot"] * 2
-
-
-# Sequences whose aria->colmap transform was verified by overlaying the projected 3D joints
-# on the exo frames (results/stretch/h4d_check_*.jpg, h4d_overlay_cam05.jpg). For 05_sword2 and
-# 15_mma4 the provided transform puts the joints off the people (h4d_check_sword2.jpg), so
-# they are excluded.
+JOINT_TYPES = (["head"] * 5 + ["shoulder"] * 2 + ["elbow"] * 2 + ["hand"] * 2 + ["hip"] * 2 + ["knee"] * 2
+               + ["foot"] * 2) * 2
+BINS = ["0-45", "45-90", "90-135", "135-180"]               # angle between the optical axes, degrees
+# Sequences whose aria-to-colmap transform puts the projected joints on the people (checked by overlay).
+# 05_sword2 and 15_mma4 do not; 03_grappling2 and 16_mma5 ship no transform.
 VERIFIED = ("01_hugging", "06_sword3", "08_ballroom2")
+# The camera pairs with downloaded video (one per bin and subsequence) and their frame count.
+VIDEO_PAIRS = [("01_hugging/002_hugging", "cam03", "cam05"), ("01_hugging/002_hugging", "cam01", "cam08"),
+               ("01_hugging/002_hugging", "cam03", "cam20"), ("01_hugging/002_hugging", "cam07", "cam17"),
+               ("06_sword3/001_sword3", "cam15", "cam18"), ("06_sword3/001_sword3", "cam14", "cam18"),
+               ("06_sword3/001_sword3", "cam14", "cam19"), ("06_sword3/001_sword3", "cam02", "cam12"),
+               ("08_ballroom2/007_ballroom2", "cam10", "cam19"), ("08_ballroom2/007_ballroom2", "cam13", "cam17"),
+               ("08_ballroom2/007_ballroom2", "cam02", "cam16"), ("08_ballroom2/007_ballroom2", "cam07", "cam17")]
+VIDEO_FRAMES = 300
 
 
 def subsequences():
-    """Subsequences with calibration, aria->colmap transform and 3D poses. The test zips
-    03_grappling2 and 16_mma5 ship no colmap_from_aria_transforms.pkl, so their poses cannot
-    be placed in the camera frame (identity is visibly wrong) and they are skipped."""
-    out = []
-    for d in sorted(glob.glob(os.path.join(ROOT, "*", "*"))):
-        if os.path.exists(os.path.join(d, "colmap/workplace/images_exo.txt")) and \
-                os.path.exists(os.path.join(d, "colmap/workplace/colmap_from_aria_transforms.pkl")) and \
-                glob.glob(os.path.join(d, "processed_data/poses3d/*.npy")):
-            rel = os.path.relpath(d, ROOT)
-            if rel.split("/")[0] in VERIFIED:
-                out.append(rel)
-    return out
+    return sorted(os.path.relpath(d, ROOT) for v in VERIFIED for d in glob.glob(f"{ROOT}/{v}/*")
+                  if glob.glob(f"{d}/processed_data/poses3d/*.npy"))
 
 
 def load_rig(sub):
-    d = os.path.join(ROOT, sub, "colmap/workplace")
+    """{camera name: (OpenCVFisheyeCamera, A)} with A the 4x4 map from aria01 world to camera coordinates."""
+    d = f"{ROOT}/{sub}/colmap/workplace"
     intr = {}
-    for l in open(os.path.join(d, "cameras.txt")):
-        if l.startswith("#") or not l.strip():
-            continue
-        p = l.split()
-        assert p[1] == "OPENCV_FISHEYE", p[1]
-        intr[int(p[0])] = (int(p[2]), int(p[3]), np.array(list(map(float, p[4:]))))
-    T = np.asarray(pickle.load(open(os.path.join(d, "colmap_from_aria_transforms.pkl"), "rb"))["aria01"], float)
+    for line in open(f"{d}/cameras.txt"):
+        p = line.split()
+        if p and not line.startswith("#"):
+            intr[int(p[0])] = (int(p[2]), int(p[3]), np.array(p[4:], float))
     regs = {}
-    for l in open(os.path.join(d, "images_exo.txt")):
-        p = l.split()
-        if len(p) < 10:
-            continue
-        q = list(map(float, p[1:5])); t = np.array(list(map(float, p[5:8])))
-        R = Rotation.from_quat([q[1], q[2], q[3], q[0]]).as_matrix()
-        regs.setdefault(p[9].split("/")[0], []).append((R, t, int(p[8])))
+    for line in open(f"{d}/images_exo.txt"):
+        p = line.split()
+        regs.setdefault(p[9].split("/")[0], []).append((Rotation.from_quat(np.array(p[1:5], float)[[1, 2, 3, 0]]),
+                                                        np.array(p[5:8], float), int(p[8])))
+    T = np.asarray(pickle.load(open(f"{d}/colmap_from_aria_transforms.pkl", "rb"))["aria01"], float)
     rig = {}
-    for cam, rr in sorted(regs.items()):
-        Rm = Rotation.from_matrix(np.stack([r[0] for r in rr])).mean().as_matrix()
-        tm = np.median(np.stack([r[1] for r in rr]), 0)
-        spread = max(np.degrees(Rotation.from_matrix(r[0].T @ Rm).magnitude()) for r in rr)
-        W, H, pp = intr[rr[0][2]]
-        A = np.eye(4); A[:3, :3] = Rm; A[:3, 3] = tm
-        A = A @ T                               # aria01 world -> camera (colmap units)
-        rig[cam] = dict(cam=OpenCVFisheyeCamera(pp[0], pp[1], pp[2], pp[3], pp[4:8], W, H),
-                        A=A, reg_spread_deg=spread, n_regs=len(rr))
+    for cam, r in sorted(regs.items()):
+        A = np.eye(4)
+        A[:3, :3] = Rotation.concatenate([x[0] for x in r]).mean().as_matrix()
+        A[:3, 3] = np.median([x[1] for x in r], 0)
+        W, H, p = intr[r[0][2]]
+        rig[cam] = (OpenCVFisheyeCamera(*p[:4], p[4:8], W, H), A @ T)
     return rig
 
 
 def load_joints(sub):
-    """Returns (frames, X) with X: (F, 34, 3) world joints (2 people x COCO-17), conf mask (F, 34)."""
-    fs = sorted(glob.glob(os.path.join(ROOT, sub, "processed_data/poses3d/*.npy")))
-    frames = np.array([int(os.path.basename(f)[:-4]) for f in fs])
-    X, C = [], []
-    for f in fs:
-        p = np.load(f, allow_pickle=True).item()
-        arr = [np.asarray(p.get(k, np.full((17, 4), np.nan)), float) for k in ("aria01", "aria02")]
-        a = np.concatenate(arr)
-        X.append(a[:, :3]); C.append(a[:, 3] > 0)
-    return frames, np.stack(X), np.stack(C)
+    """X: (F, 34, 3) world joints, C: (F, 34) confident, for the annotated frames in order."""
+    X = np.array([np.concatenate([np.load(f, allow_pickle=True).item().get(p, np.full((17, 4), np.nan))
+                                  for p in ("aria01", "aria02")])
+                  for f in sorted(glob.glob(f"{ROOT}/{sub}/processed_data/poses3d/*.npy"))], float)
+    return X[..., :3], X[..., 3] > 0
 
 
-def to_camera(A, X):
-    Xh = np.concatenate([X, np.ones(X.shape[:-1] + (1,))], -1)
-    return (Xh @ A.T)[..., :3]
+def view(rig, cam, X, C):
+    """Projected joints and their visibility (confident and in front of the camera)."""
+    camera, A = rig[cam]
+    Xc = X @ A[:3, :3].T + A[:3, 3]
+    return camera.project(Xc), C & (Xc[..., 2] > 0)
 
 
-def relative_pose(Ai, Aj):
-    """X_j = R X_i + t (camera i coords -> camera j coords, colmap units)."""
-    M = Aj @ np.linalg.inv(Ai)
+def relative_pose(rig, a, b):
+    """X_b = R X_a + t."""
+    M = rig[b][1] @ np.linalg.inv(rig[a][1])
     return M[:3, :3], M[:3, 3]
+
+
+def axis_bin(R):
+    """Bin of the angle between the optical axes of a pair with relative rotation R."""
+    return BINS[min(int(np.degrees(np.arccos(np.clip(R[2, 2], -1, 1))) // 45), 3)]
+
+
+def frame_paths(sub, cam, n=VIDEO_FRAMES):
+    return [f"{ROOT}/{sub}/exo/{cam}/images/{f:05d}.jpg" for f in range(1, n + 1)]
