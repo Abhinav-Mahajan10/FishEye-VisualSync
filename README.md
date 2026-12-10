@@ -51,3 +51,5 @@ python scripts/real.py                 # detections and tracks (~1 min)
 python scripts/calibration.py          # pose error, pixel noise and VGGT poses (~4 min)
 python scripts/figures.py              # report/figures/*.pdf and results/numbers.md (~5 s)
 ```
+
+`figures.py` needs only `results/` and the calibration files, so it reproduces every figure and number of the report from this repository alone, except the teaser, which draws UnrealEgo-RW frames.

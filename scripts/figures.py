@@ -58,40 +58,41 @@ exact, real, sens, vggt = read("exact"), read("real"), read("sensitivity"), read
 residuals = pd.read_csv(f"{R}/exact_residuals.csv")
 os.makedirs(OUT, exist_ok=True)
 
-# Teaser: epipolar curve of a fisheye pair against the pinhole line (UnrealEgo-RW).
+# Teaser: epipolar curve of a fisheye pair against the pinhole line (needs the UnrealEgo-RW frames).
 seq = "studio/2023_01_17/S1/seq_3-0-9"
 cam_l, cam_r = U.cameras("rw")
-E = essential(*U.rig_pose("rw", seq))
-F = fundamental(E, cam_l.K, cam_r.K)
-s = U.load("rw", seq)
-uv = s["uv_l"][:, 6]                                                    # left hand
-theta = cam_l.off_axis(uv)
-k = int(np.nanargmin(np.where((theta > 50) & (theta < 65) & (uv[:, 1] > cam_l.yc), np.abs(uv[:, 0] - cam_l.xc),
-                              np.nan)))
-u1, u2 = s["uv_l"][k, 6], s["uv_r"][k, 6]
-n = E @ cam_l.unproject(u1)                                             # epipolar plane normal, right camera frame
-e1 = np.cross(n, [0, 0, 1.0])
-e1 /= np.linalg.norm(e1)
-e2 = np.cross(n, e1) / np.linalg.norm(n)
-phi = np.linspace(0, 2 * np.pi, 4000)[:, None]
-curve = cam_r.project(np.cos(phi) * e1 + np.sin(phi) * e2)
-curve = np.where(cam_r.in_image(curve)[:, None], curve, np.nan)
-a, b, c = F @ np.append(u1, 1)
-xs = np.array([0, cam_r.width])
-fig, axs = plt.subplots(1, 2, figsize=(3.3, 1.68), gridspec_kw=dict(wspace=0.03))
-for ax, side, cam, u in [(axs[0], "left", cam_l, u1), (axs[1], "right", cam_r, u2)]:
-    img = np.asarray(Image.open(U.frame_paths(seq, side)[k]).convert("RGB"))
-    yy, xx = np.mgrid[:img.shape[0], :img.shape[1]]
-    ax.imshow(np.where((np.hypot(xx - cam.xc, yy - cam.yc) <= cam.radius)[..., None], img, 255))
-    ax.add_patch(plt.Circle(u, 22, fill=False, color="white", lw=1.2))
-    ax.set_xlim(0, cam.width)
-    ax.set_ylim(cam.height, 0)
-    ax.axis("off")
-    ax.set_title(f"{side} camera", pad=2)
-axs[1].plot(curve[:, 0], curve[:, 1], color="white", lw=1.4)
-axs[1].plot(xs, -(a * xs + c) / b, color="black", lw=1.1, ls=(0, (3, 2)))
-axs[1].plot(xs, -(a * xs + c) / b, color="white", lw=1.1, ls=(3, (3, 2)))
-fig.savefig(f"{OUT}/teaser.pdf", dpi=400)
+if os.path.isdir(f"{U.DATA}/raw/rw_test_pose/{seq}"):
+    E = essential(*U.rig_pose("rw", seq))
+    F = fundamental(E, cam_l.K, cam_r.K)
+    s = U.load("rw", seq)
+    uv = s["uv_l"][:, 6]                                                    # left hand
+    theta = cam_l.off_axis(uv)
+    k = int(np.nanargmin(np.where((theta > 50) & (theta < 65) & (uv[:, 1] > cam_l.yc), np.abs(uv[:, 0] - cam_l.xc),
+                                  np.nan)))
+    u1, u2 = s["uv_l"][k, 6], s["uv_r"][k, 6]
+    n = E @ cam_l.unproject(u1)                                             # epipolar plane normal, right camera frame
+    e1 = np.cross(n, [0, 0, 1.0])
+    e1 /= np.linalg.norm(e1)
+    e2 = np.cross(n, e1) / np.linalg.norm(n)
+    phi = np.linspace(0, 2 * np.pi, 4000)[:, None]
+    curve = cam_r.project(np.cos(phi) * e1 + np.sin(phi) * e2)
+    curve = np.where(cam_r.in_image(curve)[:, None], curve, np.nan)
+    a, b, c = F @ np.append(u1, 1)
+    xs = np.array([0, cam_r.width])
+    fig, axs = plt.subplots(1, 2, figsize=(3.3, 1.68), gridspec_kw=dict(wspace=0.03))
+    for ax, side, cam, u in [(axs[0], "left", cam_l, u1), (axs[1], "right", cam_r, u2)]:
+        img = np.asarray(Image.open(U.frame_paths(seq, side)[k]).convert("RGB"))
+        yy, xx = np.mgrid[:img.shape[0], :img.shape[1]]
+        ax.imshow(np.where((np.hypot(xx - cam.xc, yy - cam.yc) <= cam.radius)[..., None], img, 255))
+        ax.add_patch(plt.Circle(u, 22, fill=False, color="white", lw=1.2))
+        ax.set_xlim(0, cam.width)
+        ax.set_ylim(cam.height, 0)
+        ax.axis("off")
+        ax.set_title(f"{side} camera", pad=2)
+    axs[1].plot(curve[:, 0], curve[:, 1], color="white", lw=1.4)
+    axs[1].plot(xs, -(a * xs + c) / b, color="black", lw=1.1, ls=(0, (3, 2)))
+    axs[1].plot(xs, -(a * xs + c) / b, color="white", lw=1.1, ls=(3, (3, 2)))
+    fig.savefig(f"{OUT}/teaser.pdf", dpi=400)
 
 # Image radius of the lens vs the pinhole; pinhole bias vs one-frame signal by off-axis band (UnrealEgo2).
 fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(3.3, 1.45), gridspec_kw=dict(wspace=0.4, width_ratios=[1, 1.25]))
