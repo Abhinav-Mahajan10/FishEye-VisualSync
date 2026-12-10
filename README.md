@@ -6,7 +6,7 @@ is recovered by scanning candidate offsets and scoring the epipolar consistency 
 Three epipolar errors are compared: the tangent Sampson error on rays unprojected with the exact lens model
 (ours), the pinhole Sampson error on the raw distorted pixels, and the Sampson error after rectification to a
 120° perspective view. Report: `report/main.pdf`; proposal: `16_822_project_proposal.pdf`; slides:
-https://docs.google.com/presentation/d/1u2coKmNuO1cYXyvPv_XgDCQVhPzqU0wQktah0kybl7g.
+`FishEye-VisualSync_slides.pptx` (online: https://docs.google.com/presentation/d/1u2coKmNuO1cYXyvPv_XgDCQVhPzqU0wQktah0kybl7g).
 
 ```
 fisheye_sync/   cameras.py (Scaramuzza, OpenCV fisheye), geometry.py, methods.py (the three errors),
